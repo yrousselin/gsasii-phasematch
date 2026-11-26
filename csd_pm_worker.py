@@ -1,17 +1,17 @@
 #!/usr/bin/env python
-"""Worker lancé dans le Python du CCDC (API Python de la CSD). Ne pas lancer à la main.
+"""Worker run inside the CCDC Python (CSD Python API). Not meant to be run by hand.
 
-  list                 -> '#version X' puis un refcode par ligne
-  build --todo FICHIER -> une ligne JSON par refcode (raies + fiche)
-  cif REFCODE [...]    -> une ligne JSON {"ident":..., "cif":...} par refcode
+  list                 -> '#version X' then one refcode per line
+  build --todo FILE    -> one JSON line per refcode (lines + record)
+  cif REFCODE [...]    -> one JSON line {"ident":..., "cif":...} per refcode
 
-NON TESTÉ hors du Mac : écrit d'après la documentation de l'API ; chaque attribut est lu
-avec précaution pour qu'une différence de version ne fasse pas échouer l'ensemble.
+Written from the API documentation and tested on macOS and Windows; each attribute is read
+carefully so that a version difference does not make the whole run fail.
 """
 import base64, json, os, re, sys, time
 
 for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS"):
-    os.environ[_v] = "1"          # un seul fil par worker : le parallélisme vient du nombre de workers
+    os.environ[_v] = "1"          # one thread per worker: parallelism comes from the number of workers
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -48,7 +48,7 @@ def cmd_list():
 
 
 def _entry(rd, pos, ident):
-    """Accès par position (rapide) avec vérification du refcode ; à défaut, accès par refcode."""
+    """Access by position (fast) with a refcode check; otherwise access by refcode."""
     if pos is not None:
         try:
             e = rd[pos]
@@ -91,7 +91,7 @@ def _info(entry):
     if m:
         temp = float(m.group(1)) + (273.15 if (m.group(2) or "K").lower().startswith("deg") else 0.0)
     elif _get(entry, "has_3d_structure", False):
-        temp = None      # non précisée dans la CSD = ambiante par convention ; laissé vide
+        temp = None      # not given in the CSD = room temperature by convention; left empty
     authors = _get(pub, "authors", "") if pub is not None else ""
     if isinstance(authors, (list, tuple)):
         authors = ", ".join(authors)
@@ -111,7 +111,7 @@ def _info(entry):
         "habit": _get(entry, "habit", ""),
         "melting_point": _get(entry, "melting_point", ""),
         "pressure": _get(entry, "pressure", ""),
-        "disorder": _get(entry, "disorder_details", "") or ("oui" if _get(entry, "is_disordered", False) else ""),
+        "disorder": _get(entry, "disorder_details", "") or ("yes" if _get(entry, "is_disordered", False) else ""),
         "remarks": _get(entry, "remarks", ""),
         "authors": authors,
         "journal": str(_get(_get(pub, "journal"), "name", _get(pub, "journal", "")) or "") if pub is not None else "",
@@ -178,7 +178,7 @@ def cmd_cif(idents):
 
 
 def cmd_bench(n):
-    """Chronomètre chaque étape sur n entrées réparties dans toute la CSD."""
+    """Times each step on n entries spread over the whole CSD."""
     import platform
     import numpy as np
     import pm_core as pc
@@ -188,35 +188,35 @@ def cmd_bench(n):
     def tick(k, t):
         T[k] = T.get(k, 0.0) + time.time() - t
 
-    t = time.time(); rd = _reader(); tick("ouverture de la CSD (une fois)", t)
+    t = time.time(); rd = _reader(); tick("opening the CSD (once)", t)
     tot = len(rd)
-    t = time.time(); ids = [rd.identifier(i) for i in range(0, tot, max(1, tot // 2000))][:2000]; tick("liste de 2000 refcodes (une fois)", t)
-    print("machine %s, Python %s, numpy %s, %d entrées dans la CSD" % (platform.machine(), platform.python_version(), np.__version__, tot))
+    t = time.time(); ids = [rd.identifier(i) for i in range(0, tot, max(1, tot // 2000))][:2000]; tick("list of 2000 refcodes (once)", t)
+    print("machine %s, Python %s, numpy %s, %d entries in the CSD" % (platform.machine(), platform.python_version(), np.__version__, tot))
     pos = list(range(0, tot, max(1, tot // n)))[:n]
     slow, nat, ok = [], [], 0
     for i in pos:
-        t = time.time(); e = rd[i]; ident = e.identifier; tick("accès par position", t)
-        t = time.time(); rd.entry(ident); tick("accès par refcode", t)
+        t = time.time(); e = rd[i]; ident = e.identifier; tick("access by position", t)
+        t = time.time(); rd.entry(ident); tick("access by refcode", t)
         t = time.time(); info = _info(e); tick("fiche", t)
         if not _get(e, "has_3d_structure", False):
             continue
         t0 = time.time()
         try:
-            t = time.time(); cr = e.crystal; cell = list(cr.cell_lengths) + list(cr.cell_angles); ops = cr.symmetry_operators; tick("maille et symétrie", t)
-            t = time.time(); mol = _get(cr, "disordered_molecule"); tick("molécule (disordered_molecule)", t)
-            t = time.time(); st = _structure(e); tick("structure complète (dont boucle sur les atomes)", t)
-            t = time.time(); pi.record_from_structure("CSD", ident, st, info=info); tick("calcul des raies", t)
+            t = time.time(); cr = e.crystal; cell = list(cr.cell_lengths) + list(cr.cell_angles); ops = cr.symmetry_operators; tick("cell and symmetry", t)
+            t = time.time(); mol = _get(cr, "disordered_molecule"); tick("molecule (disordered_molecule)", t)
+            t = time.time(); st = _structure(e); tick("full structure (including the loop over atoms)", t)
+            t = time.time(); pi.record_from_structure("CSD", ident, st, info=info); tick("line calculation", t)
             ok += 1
             nat.append(len(st["atoms"]) * len(st["ops"]))
         except Exception as ex:
-            print("  erreur %s : %s" % (ident, ex))
+            print("  error %s: %s" % (ident, ex))
         slow.append((time.time() - t0, ident))
     m = max(1, len(pos))
-    print("%d entrées lues, %d avec structure ; atomes par maille : médiane %d, max %d" % (len(pos), ok, np.median(nat) if nat else 0, max(nat) if nat else 0))
+    print("%d entries read, %d with a structure; atoms per cell: median %d, max %d" % (len(pos), ok, np.median(nat) if nat else 0, max(nat) if nat else 0))
     for k, v in T.items():
-        print("  %-48s %8.1f ms%s" % (k, 1000 * v / (1 if "une fois" in k else m), "" if "une fois" in k else " par entrée"))
+        print("  %-48s %8.1f ms%s" % (k, 1000 * v / (1 if "(once)" in k else m), "" if "(once)" in k else " per entry"))
     slow.sort(reverse=True)
-    print("  les plus lentes : " + ", ".join("%s %.2f s" % (i, s) for s, i in slow[:5]))
+    print("  slowest: " + ", ".join("%s %.2f s" % (i, s) for s, i in slow[:5]))
 
 
 if __name__ == "__main__":

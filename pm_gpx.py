@@ -1,5 +1,5 @@
-"""Lecture d'un histogramme de poudre dans un projet GSAS-II (.gpx) sans importer GSAS-II.
-Le .gpx est une suite de pickles : seules les classes numpy et les types de base sont acceptés."""
+"""Reads a powder histogram from a GSAS-II project (.gpx) without importing GSAS-II.
+The .gpx is a sequence of pickles: only numpy classes and basic types are accepted."""
 import pickle
 import numpy as np
 
@@ -41,13 +41,13 @@ def powder_histograms(path):
 
 
 def pattern_from_parts(name, data, inst, limits):
-    """Construit le dict du diagramme à partir des éléments de l'arbre GSAS-II :
-    data = [x, yobs, ...], inst = dict des paramètres instrumentaux, limits = (bas, haut)."""
+    """Build the pattern dict from the items of the GSAS-II tree:
+    data = [x, yobs, ...], inst = dict of instrument parameters, limits = (low, high)."""
     x = np.ma.getdata(np.array(data[0])).astype(float)
     y = np.ma.getdata(np.array(data[1])).astype(float)
     typ = str(inst["Type"][0])
     if not (typ.startswith("PX") or typ.startswith("PN")) or "T" in typ[2:]:
-        raise ValueError("histogramme de type %s non pris en charge (longueur d'onde constante uniquement)" % typ)
+        raise ValueError("histogram type %s not supported (constant wavelength only)" % typ)
     if "Lam1" in inst:
         lam1, lam2, ratio = inst["Lam1"][1], inst["Lam2"][1], inst["I(L2)/I(L1)"][1]
     else:
@@ -61,7 +61,7 @@ def read_pattern(path, hist=None):
     proj, order = load_gpx(path)
     names = [n for n in order if n.startswith("PWDR")]
     if not names:
-        raise ValueError("aucun histogramme de poudre dans %s" % path)
+        raise ValueError("no powder histogram in %s" % path)
     name = names[0] if hist is None else (names[hist] if isinstance(hist, int) else hist)
     h = proj[name]
     return pattern_from_parts(name, h["data"][1], h["Instrument Parameters"][0], h["Limits"][1])

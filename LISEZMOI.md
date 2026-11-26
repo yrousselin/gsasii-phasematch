@@ -7,16 +7,16 @@ Extension pour **GSAS-II** qui aide à identifier les **phases cristallines pré
 ## Ce que fait l'extension
 
 - Ajoute à GSAS-II le menu **Export → Entire project as → (user) Phase search (search-match)**.
-- Ouvre une fenêtre interactive qui affiche :
+- Ouvre une fenêtre interactive (en anglais) qui affiche :
   - le diagramme mesuré, fond soustrait ;
   - les phases retenues ;
   - le candidat sélectionné ;
   - les positions de raies ;
   - ce qui reste à expliquer.
 - **Comment se déroule une recherche.** D'abord, un tri grossier de tout l'index vérifie si les raies fortes de chaque référence sont présentes dans le diagramme, en autorisant une dilatation isotrope de la maille. Ensuite, un tri fin ajuste la maille sur les pics observés. Enfin, les meilleurs candidats sont validés avec la structure complète : maille, échelle et largeur des pics sont ajustées sur le profil.
-- Quand vous cliquez sur **Retenir cette phase**, toutes les phases retenues sont ajustées ensemble (facteurs d'échelle positifs), puis la recherche repart sur le résidu.
-- Filtre facultatif par **éléments exigés**, par exemple `C H N O`, avec un mode strict (**aucun autre**).
-- **Voir dans Mercury** ouvre un candidat dans Mercury (macOS).
+- Quand vous cliquez sur **Accept this phase** (retenir cette phase), toutes les phases retenues sont ajustées ensemble (facteurs d'échelle positifs), puis la recherche repart sur le résidu.
+- Filtre facultatif par **éléments exigés**, par exemple `C H N O`, avec un mode strict (**no others**, aucun autre).
+- **View in Mercury** ouvre un candidat dans Mercury (macOS et Windows).
 - Les phases retenues sont exportées, avec un résumé enregistré dans `<projet>_phases.json`.
 
 ## Prérequis
@@ -94,9 +94,9 @@ Remplacez `<nom>` par votre nom d'utilisateur Windows, et le chemin de `python.e
 ```
 "C:\ProgramData\gsas2main\python.exe" C:\Users\<nom>\.GSASII\exports\pm_index.py build --cod --workers 1 --limit 300 --db C:\Users\<nom>\test_cod.sqlite
 ```
-Il doit se terminer par « 0 en erreur ». Supprimez ensuite `test_cod.sqlite`.
+Il doit se terminer par « 0 with errors » (0 en erreur). Supprimez ensuite `test_cod.sqlite`.
 
-**Si la construction est anormalement lente**, ou si une ligne « ATTENTION : … processus de calcul ont planté » apparaît, relancez l'essai ci-dessus : il affiche l'endroit exact d'un éventuel plantage. Sous Windows, une erreur `0xc06d007f` dans numpy venait des DLL de calcul du Python de GSAS-II, introuvables quand on lance `python.exe` directement. `pm_index.py` le corrige désormais lui-même : vérifiez que vous avez bien la dernière version.
+**Si la construction est anormalement lente**, ou si une ligne « WARNING: … worker processes crashed and were restarted » (des processus de calcul ont planté) apparaît, relancez l'essai ci-dessus : il affiche l'endroit exact d'un éventuel plantage. Sous Windows, une erreur `0xc06d007f` dans numpy venait des DLL de calcul du Python de GSAS-II, introuvables quand on lance `python.exe` directement. `pm_index.py` le corrige désormais lui-même : vérifiez que vous avez bien la dernière version.
 
 #### Partager l'index avec tous les utilisateurs d'un PC
 
@@ -114,8 +114,8 @@ Les fichiers de l'extension, eux, restent à copier dans le dossier `.GSASII\exp
 
 1. Ouvrez un projet GSAS-II contenant un diagramme de poudre.
 2. Ouvrez **Export → Entire project as → (user) Phase search (search-match)**.
-3. Examinez les candidats et leur superposition. Cliquez sur **Retenir cette phase** pour une phase qui correspond. La recherche continue alors sur le signal restant.
-4. Recommencez jusqu'à ce que tout soit expliqué, puis cliquez sur **Exporter les phases retenues…**.
+3. Examinez les candidats et leur superposition. Cliquez sur **Accept this phase** (retenir cette phase) pour une phase qui correspond. La recherche continue alors sur le signal restant.
+4. Recommencez jusqu'à ce que tout soit expliqué, puis cliquez sur **Export the accepted phases…** (exporter les phases retenues).
 
 **En ligne de commande (sans la fenêtre) :**
 

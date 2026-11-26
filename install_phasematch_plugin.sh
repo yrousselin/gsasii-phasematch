@@ -1,20 +1,22 @@
 #!/bin/bash
-# Installe / met à jour la recherche de phases (search-match) dans GSAS-II -- macOS/Linux
+# Installs / updates the phase search (search-match) plugin in GSAS-II -- macOS/Linux
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DEST="$HOME/.GSASII/exports"
 mkdir -p "$DEST"
 cp "$HERE"/G2export_PhaseMatch.py "$HERE"/pm_*.py "$HERE"/csd_pm_worker.py "$DEST/"
-echo "Fichiers copiés dans $DEST"
+echo "Files copied to $DEST"
 PY="$HOME/g2main/bin/python"
 [ -x "$PY" ] || PY="$(command -v python3)"
-echo "Installation du module gemmi (symétrie des fichiers COD sans opérateurs)…"
-"$PY" -m pip install --quiet gemmi || echo "gemmi non installé : quelques pour cent des entrées COD seront laissées de côté"
+echo "Installing the gemmi module (symmetry of COD files without operators)…"
+"$PY" -m pip install --quiet gemmi || echo "gemmi not installed: a few percent of the COD entries will be skipped"
 cat <<MSG
 
-Pour ajouter la COD à l'index (une fois) :
-  $PY $DEST/pm_index.py cod-sync          # copie locale des CIF dans ~/COD/cif (long la première fois)
-  $PY $DEST/pm_index.py build --cod       # calcul des raies, reprenable
-Mises à jour ultérieures : relancer les deux mêmes commandes.
-Redémarrez GSAS-II pour la fenêtre de recherche.
+To build the index from the CSD (once):
+  $PY $DEST/pm_index.py build --csd
+To add the COD to the index (once):
+  $PY $DEST/pm_index.py cod-sync          # local copy of the CIF files in ~/COD/cif (long the first time)
+  $PY $DEST/pm_index.py build --cod       # line calculation, can be resumed
+Later updates: run the same commands again.
+Restart GSAS-II: Export -> Entire project as -> (user) Phase search (search-match)
 MSG

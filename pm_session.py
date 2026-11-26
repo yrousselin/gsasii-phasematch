@@ -1,8 +1,8 @@
-"""pm_session : session interactive de recherche de phases (moteur de la fenêtre GSAS-II).
+"""pm_session: interactive phase-search session (engine of the GSAS-II window).
 
   s = Session(pat, db); s.load(); cands = s.propose(); s.accept(cands[0]); cands = s.propose(); ...
-Le programme classe les candidats ; c'est l'utilisateur qui retient une phase. Les phases retenues
-sont ajustées ensemble (échelles non négatives) et la recherche suivante porte sur ce qui reste.
+The program ranks the candidates; the user decides which phase to accept. The accepted phases
+are fitted together (non-negative scales) and the next search works on what remains.
 """
 import csv, datetime, json, os, re, sys
 
@@ -18,7 +18,7 @@ import pm_search as ps
 COLORS = ["#1f77b4", "#2ca02c", "#ff7f0e", "#9467bd", "#8c564b", "#17becf", "#bcbd22", "#e377c2"]
 RESULTS_FORMAT = 1
 
-# masses atomiques (g/mol) pour l'estimation des proportions massiques
+# atomic masses (g/mol) for the weight-fraction estimate
 _MASS = dict(zip(
     "H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd "
     "Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra "
@@ -33,7 +33,7 @@ _MASS["D"] = 2.014
 
 
 def formula_mass(formula):
-    """Masse molaire d'une formule brute simple (« C12 H22 O11 ») ; None si elle n'est pas lisible sans ambiguïté."""
+    """Molar mass of a simple formula ("C12 H22 O11"); None if it cannot be read unambiguously."""
     f = (formula or "").strip()
     if not f or "(" in f or "," in f or "[" in f or f[0].isdigit():
         return None
@@ -46,8 +46,8 @@ def formula_mass(formula):
 
 
 def cell_mass(st, formula=None, z=None):
-    """Masse du contenu de la maille (g/mol). Somme sur les atomes de la structure ; si la formule × Z est cohérente
-    avec cette somme (à 25 % près), c'est elle qui est prise : elle compte les hydrogènes absents du modèle."""
+    """Mass of the cell contents (g/mol). Sum over the atoms of the structure; if formula × Z agrees with this
+    sum (within 25 %), it is used instead: it counts the hydrogen atoms missing from the model."""
     els, _, occ, _ = pc.expand_atoms(st["ops"], st["atoms"])
     m_atoms = float(sum(_MASS.get(e, 0.0) * o for e, o in zip(els, occ)))
     mf = formula_mass(formula)
@@ -61,7 +61,7 @@ def cell_mass(st, formula=None, z=None):
 
 
 def database_stats(db):
-    """Nombre d'entrées de chaque base dans l'index : {source: {"entries": n, "usable": n_ok, "version": ..}}."""
+    """Number of entries of each database in the index: {source: {"entries": n, "usable": n_ok, "version": ..}}."""
     con = pi.open_db(db)
     out = {}
     for src, n, ok in con.execute("SELECT source, COUNT(*), SUM(status='ok') FROM entries GROUP BY source"):
@@ -87,11 +87,11 @@ class Session:
         self.round = 1
         self.ix = None
         self.db_stats = {}
-        self.searched = False          # une recherche a-t-elle abouti (liste de candidats proposée) ?
+        self.searched = False          # did a search succeed (list of candidates proposed)?
 
     # -- index ------------------------------------------------------------------------------
     def load(self, progress=lambda m: None):
-        progress("Lecture de l'index (plus long la première fois)…")
+        progress("Reading the index (longer the first time)…")
         con = pi.open_db(self.db)
         self.ix = pi.load_index(self.db)
         try:
@@ -107,7 +107,7 @@ class Session:
         self.rows = ps.select_rows(con, self.ix, sources, elements, strict)
         return len(self.rows)
 
-    # -- recherche sur le résidu courant --------------------------------------------------
+    # -- search on the current residual ---------------------------------------------------
     def propose(self, progress=lambda m: None):
         obs, ix, rows = self.obs, self.ix, self.rows
         con = pi.open_db(self.db)
@@ -117,11 +117,11 @@ class Session:
             return []
         tol_bins = int(round(self.tol / 100 / pc.LOG_STEP))
         shifts = np.arange(int(self.max_shift[0] / 100 / pc.LOG_STEP), int(self.max_shift[1] / 100 / pc.LOG_STEP) + 1, max(1, tol_bins // 2))
-        progress("Tour %d : tri de %d références…" % (self.round, len(rows)))
+        progress("Round %d: sorting %d references…" % (self.round, len(rows)))
         s1, sh = ps.stage1(ix, rows, obs, o, thr, tol_bins, shifts)
         order = np.argsort(-s1)[:self.n2]
         order = order[s1[order] > 0]
-        progress("Tour %d : tri fin de %d candidats…" % (self.round, len(order)))
+        progress("Round %d: fine sorting of %d candidates…" % (self.round, len(order)))
         res2 = ps.stage2(ix, rows[order], sh[order], obs, o, pk_bins)
         sc2 = np.array([r[0] for r in res2]) if res2 else np.zeros(0)
         o2 = np.argsort(-sc2)
@@ -136,19 +136,19 @@ class Session:
             if len(fam[g]) <= (2 if g == 0 else 1) and len(chosen) < self.n3 and int(ix["ids"][rows[order[k]]]) not in taken:
                 chosen.append((k, g))
         dbrows = {k: dict(pi.get_row(con, int(ix["ids"][rows[order[k]]]))) for k, g in chosen}
-        progress("Tour %d : lecture de %d structures…" % (self.round, len(chosen)))
+        progress("Round %d: reading %d structures…" % (self.round, len(chosen)))
         cifs = pi.get_cifs(con, list(dbrows.values()))
         cands = []
         ss = float(obs.res @ obs.res) or 1.0
         for n, (k, g) in enumerate(chosen):
             row = dbrows[k]
-            progress("Tour %d : validation %d/%d (%s)…" % (self.round, n + 1, len(chosen), row["ident"]))
+            progress("Round %d: validating %d/%d (%s)…" % (self.round, n + 1, len(chosen), row["ident"]))
             r = rows[order[k]]
             cell2 = ps.A_to_cell(res2[k][3] @ res2[k][2]) or list(ix["cell"][r])
             try:
                 txt = cifs.get(row["id"], "")
                 if not txt:
-                    raise ValueError("structure illisible")
+                    raise ValueError("unreadable structure")
                 st = pc.structure_from_cif(txt)
                 fit = ps.Fit3(obs, st, cell2)
                 expl, ycalc, cell3, wfit = fit.run()
@@ -170,7 +170,7 @@ class Session:
                           "sticks": (stt, sti), "sabs": sabs, "mass": mass, "cif": txt, "fam": g, "equiv": eq, "info": pi.format_info(row),
                           "shift": 100 * (np.exp(sh[order[k]] * pc.LOG_STEP) - 1)})
         cands.sort(key=lambda c: -c["s3"])
-        # regroupement : même famille de raies, ou profils ajustés quasi identiques
+        # grouping: same family of lines, or nearly identical fitted profiles
         out = []
         for c in cands:
             n = float(np.sqrt(c["ycalc"] @ c["ycalc"])) or 1.0
@@ -186,7 +186,7 @@ class Session:
         self.searched = True
         return out
 
-    # -- phases retenues ------------------------------------------------------------------
+    # -- accepted phases -------------------------------------------------------------------
     def _refit(self):
         obs = self.obs
         if not self.accepted:
@@ -202,7 +202,7 @@ class Session:
         tot = sum(float(a["ycalc"].sum()) for a in self.accepted) or 1.0
         for a in self.accepted:
             a["share"] = float(a["ycalc"].sum()) / tot
-        # proportions massiques approchées : w ∝ échelle absolue × masse de la maille × volume (Hill & Howard)
+        # approximate weight fractions: w ∝ absolute scale × cell mass × volume (Hill & Howard)
         q = [float(k) * a.get("sabs", 0.0) * a.get("mass", 0.0) * pc.cell_volume(a["cell"]) for a, k in zip(self.accepted, s)]
         ok = all(a.get("sabs", 0) > 0 and a.get("mass", 0) > 0 for a in self.accepted) and sum(q) > 0
         for a, v in zip(self.accepted, q):
@@ -226,12 +226,12 @@ class Session:
         self._refit()
 
     def unexplained(self):
-        """Part du signal net non expliquée par les phases retenues (en intensité)."""
+        """Share of the net signal not explained by the accepted phases (in intensity)."""
         return float(self.obs.res.sum() / max(self.net.sum(), 1e-30))
 
-    # -- résultats pour le rapport --------------------------------------------------------
+    # -- results file ----------------------------------------------------------------------
     def results(self, project=""):
-        """État de la recherche sous forme de dict (écrit en JSON pour le rapport d'affinement)."""
+        """State of the search as a dict (written as JSON to <project>_phases.json)."""
         obs = self.obs
         r3 = lambda v: [round(float(t), 3) for t in v]
         phases = []
@@ -259,7 +259,7 @@ class Session:
                 "x": [round(float(v), 4) for v in obs.x], "net": [round(float(v), 1) for v in self.net]}
 
     def save_results(self, path, project=""):
-        """Écrit <projet>_phases.json (écriture atomique). Renvoie le chemin."""
+        """Write <project>_phases.json (atomic write). Returns the path."""
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf8") as f:
             json.dump(self.results(project), f, ensure_ascii=False)
@@ -272,14 +272,14 @@ class Session:
         files = []
         with open(os.path.join(outdir, "phases_retenues.csv"), "w", newline="") as f:
             w = csv.writer(f)
-            w.writerow(["ordre", "source", "identifiant", "nom", "formule", "groupe", "T_K", "part_intensite_calculee", "score_valide", "couverture",
-                        "a", "b", "c", "alpha", "beta", "gamma", "fichier_cif"])
+            w.writerow(["order", "source", "identifier", "name", "formula", "space_group", "T_K", "calculated_intensity_fraction", "validated_score", "coverage",
+                        "a", "b", "c", "alpha", "beta", "gamma", "cif_file"])
             for i, a in enumerate(self.accepted):
                 name = "phase%d_%s.cif" % (i + 1, "".join(ch if ch.isalnum() else "_" for ch in os.path.basename(a["ident"])))
                 txt, ndup = pc.clean_cif(a["cif"], a["cell"], title=os.path.basename(a["ident"]),
-                                         comment="%s [%s] %s\nMaille ajustée sur le diagramme par la recherche de phases ; atomes en double retirés : %d\n"
-                                                 "Uiso fixés à 0,038 (0,05 pour H) quand la source n'en donne pas" % (a["ident"], a["row"]["source"], a["name"], 0))
-                txt = txt.replace("atomes en double retirés : 0", "atomes en double retirés : %d" % ndup)
+                                         comment="%s [%s] %s\nCell fitted to the pattern by the phase search; duplicate atoms removed: %d\n"
+                                                 "Uiso set to 0.038 (0.05 for H) when the source gives none" % (a["ident"], a["row"]["source"], a["name"], 0))
+                txt = txt.replace("duplicate atoms removed: 0", "duplicate atoms removed: %d" % ndup)
                 with open(os.path.join(outdir, name), "w") as fh:
                     fh.write(txt)
                 files.append(os.path.join(outdir, name))

@@ -1,30 +1,30 @@
 #!/usr/bin/env python3
-"""pm_index : index de raies pour la recherche de phases à l'aveugle (SQLite).
+"""pm_index: line index for phase identification (search-match) (SQLite).
 
-  python pm_index.py build  --db index.sqlite --csd [--csd-python CHEMIN] [--workers N] [--limit N]
-  python pm_index.py build  --db index.sqlite --cif-dir DOSSIER [--source NOM]
-  python pm_index.py cod-sync [--cod-dir DOSSIER] [--archive]  (copie locale de la COD, puis mises à jour)
-  python pm_index.py build  --db index.sqlite --cod [--cod-dir DOSSIER]
+  python pm_index.py build  --db index.sqlite --csd [--csd-python PATH] [--workers N] [--limit N]
+  python pm_index.py build  --db index.sqlite --cif-dir FOLDER [--source NAME]
+  python pm_index.py cod-sync [--cod-dir FOLDER] [--archive]  (local copy of the COD, then updates)
+  python pm_index.py build  --db index.sqlite --cod [--cod-dir FOLDER]
   python pm_index.py stats  --db index.sqlite
-  python pm_index.py info   --db index.sqlite IDENTIFIANT
-  python pm_index.py view   --db index.sqlite IDENTIFIANT      (ouvre la structure dans Mercury)
-  python pm_index.py bench  [--limit 300]                      (chronomètre la lecture de la CSD, sans rien écrire)
+  python pm_index.py info   --db index.sqlite IDENTIFIER
+  python pm_index.py view   --db index.sqlite IDENTIFIER       (opens the structure in Mercury)
+  python pm_index.py bench  [--limit 300]                      (times the reading of the CSD, writes nothing)
 
-« build » est incrémental : seules les entrées absentes de l'index sont calculées. On peut
-l'interrompre (Ctrl-C) et le relancer ; relancé après une mise à jour de la CSD, il n'ajoute
-que les nouveaux refcodes. L'index ne contient pas les structures, seulement les raies les
-plus fortes et la fiche descriptive ; la structure est relue dans sa source à la demande.
+"build" is incremental: only entries missing from the index are calculated. It can be
+interrupted (Ctrl-C) and run again; run after a CSD update, it only adds the new refcodes.
+The index does not contain the structures, only the strongest lines and a summary record;
+the structure is read again from its source when needed.
 """
 import argparse, base64, glob, json, os, queue, re, shutil, sqlite3, subprocess, sys, tempfile, threading, time
 
 for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
-    os.environ.setdefault(_v, "1")      # calculs en parallèle par processus, pas par fils
+    os.environ.setdefault(_v, "1")      # parallel calculations by processes, not threads
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 if os.name == "nt":
-    # Python de type conda lancé directement (sans « activation ») : les DLL de calcul de numpy (BLAS/LAPACK)
-    # sont dans <python>\Library\bin, qui n'est alors pas dans le PATH -> plantage 0xc06d007f dans numpy.linalg.
+    # conda-type Python run directly (without "activation"): the numpy numerical DLLs (BLAS/LAPACK)
+    # are in <python>\Library\bin, which is then not on the PATH -> crash 0xc06d007f in numpy.linalg.
     _pre = os.path.dirname(os.path.abspath(sys.executable))
     _dirs = [d for d in (os.path.join(_pre, "Library", "mingw-w64", "bin"), os.path.join(_pre, "Library", "usr", "bin"),
                          os.path.join(_pre, "Library", "bin"), os.path.join(_pre, "Scripts"), _pre) if os.path.isdir(d)]
@@ -36,7 +36,7 @@ if os.name == "nt":
         except (AttributeError, OSError):
             pass
 import faulthandler
-faulthandler.enable()      # en cas de plantage brutal (aussi dans les processus de calcul), afficher où
+faulthandler.enable()      # on a hard crash (also in worker processes), show where
 import numpy as np
 import pm_core as pc
 
@@ -59,7 +59,7 @@ def _writable(path):
 
 
 def open_db(path):
-    """Ouvre l'index. Un index commun en lecture seule (ex. C:\\ProgramData\\GSASII) est ouvert sans rien y écrire."""
+    """Open the index. A shared read-only index (e.g. C:\\ProgramData\\GSASII) is opened without writing to it."""
     if os.path.exists(path) and not _writable(path):
         import pathlib
         return sqlite3.connect(pathlib.Path(os.path.abspath(path)).as_uri() + "?mode=ro", uri=True)
@@ -69,7 +69,7 @@ def open_db(path):
 
 
 def record_from_structure(source, ident, st, info=None, stamp=""):
-    """Calcule l'enregistrement d'index d'une structure (dict prêt à insérer)."""
+    """Compute the index record of a structure (dict ready to insert)."""
     meta = dict(st.get("meta") or {})
     meta.update(info or {})
     rec = {"source": source, "ident": ident, "stamp": stamp, "status": "ok", "name": meta.get("name", ""),
@@ -94,14 +94,14 @@ def record_from_structure(source, ident, st, info=None, stamp=""):
         if dmin_eff > pc.D_MIN_STORE + 1e-6:
             meta["dmin_calc"] = round(dmin_eff, 3)
         if meta.get("nosym"):
-            raise ValueError("symétrie indéterminée (ni opérateurs ni symbole exploitable)")
+            raise ValueError("undetermined symmetry (no usable operators or symbol)")
         if meta.get("sym_from"):
-            meta["warning"] = "; ".join(x for x in (meta.get("warning"), "symétrie déduite du %s" % meta.pop("sym_from")) if x)
+            meta["warning"] = "; ".join(x for x in (meta.get("warning"), "symmetry derived from the %s" % meta.pop("sym_from")) if x)
     except ValueError as e:
-        rec["status"] = "nocoords" if str(e) in ("nocoords", "pas de coordonnées atomiques") else "error: %s" % e
-        if "symétrie" in str(e) and not pc.have_gemmi():
-            rec["stamp"] = ""           # sera retentée une fois le module gemmi installé
-    except Exception as e:  # entrée inexploitable : notée pour ne pas être retentée à chaque mise à jour
+        rec["status"] = "nocoords" if str(e) in ("nocoords", "no atomic coordinates", "pas de coordonnées atomiques") else "error: %s" % e
+        if ("symmetry" in str(e) or "symétrie" in str(e)) and not pc.have_gemmi():
+            rec["stamp"] = ""           # will be retried once the gemmi module is installed
+    except Exception as e:  # unusable entry: recorded so that it is not retried at each update
         rec["status"] = "error: %s: %s" % (type(e).__name__, e)
     meta.pop("nosym", None)
     rec["info"] = json.dumps(meta, ensure_ascii=False)
@@ -125,7 +125,7 @@ def known(con, source):
     return {i: s for i, s in con.execute("SELECT ident, stamp FROM entries WHERE source=?", (source,))}
 
 
-# ---- source : dossier de CIF -------------------------------------------------------------
+# ---- source: CIF folder --------------------------------------------------------------------
 def _cif_job(args):
     source, root, rel, stamp = args
     try:
@@ -154,9 +154,9 @@ def build_cif_dir(con, root, source, workers, limit=None):
         todo = todo[:limit]
     present = {os.path.relpath(p, root) for p in files}
     gone = [i for i in have if i not in present]
-    print("[%s] %d fichiers CIF, %d déjà dans l'index, %d à traiter%s" % (source, len(files), len(files) - len(todo), len(todo),
-          ", %d retirés (fichiers supprimés du dossier)" % len(gone) if gone and files else ""))
-    if gone and files:      # un CIF supprimé du dossier disparaît aussi de l'index (pas si le dossier est vide/absent)
+    print("[%s] %d CIF files, %d already in the index, %d to process%s" % (source, len(files), len(files) - len(todo), len(todo),
+          ", %d removed (files deleted from the folder)" % len(gone) if gone and files else ""))
+    if gone and files:      # a CIF deleted from the folder is also removed from the index (not if the folder is empty/missing)
         con.executemany("DELETE FROM entries WHERE source=? AND ident=?", [(source, i) for i in gone])
     con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", ("root:" + source, root))
     con.commit()
@@ -183,11 +183,11 @@ def build_cif_dir(con, root, source, workers, limit=None):
         insert(con, batch)
         if pool:
             pool.terminate()
-    print("[%s] %d entrées ajoutées en %.1f s" % (source, done, time.time() - t0))
+    print("[%s] %d entries added in %.1f s" % (source, done, time.time() - t0))
     return done
 
 
-# ---- source : COD (copie locale de la collection de CIF) ---------------------------------
+# ---- source: COD (local copy of the CIF collection) ----------------------------------------
 COD_RSYNC = "rsync://www.crystallography.net/cif/"
 COD_ARCHIVE = "http://www.crystallography.net/archives/cod-cifs-mysql.tgz"
 COD_DEFAULT_DIR = os.path.join(os.path.expanduser("~"), "COD", "cif")
@@ -203,7 +203,7 @@ def _clean_txt(v):
 
 
 def cod_dir(con, hint=None):
-    """Dossier de la copie locale : --cod-dir, sinon celui déjà enregistré dans l'index, sinon ~/COD/cif."""
+    """Folder of the local copy: --cod-dir, otherwise the one recorded in the index, otherwise ~/COD/cif."""
     if hint:
         return os.path.abspath(os.path.expanduser(hint))
     r = con.execute("SELECT value FROM meta WHERE key='root:COD'").fetchone() if con is not None else None
@@ -211,7 +211,7 @@ def cod_dir(con, hint=None):
 
 
 def cod_info(st):
-    """Fiche descriptive et motif d'exclusion éventuel d'une entrée COD. -> (info, nom, exclusion|None)"""
+    """Summary record and possible exclusion reason of a COD entry. -> (info, name, exclusion|None)"""
     tg = st.get("tags") or {}
     g = lambda k: _clean_txt(tg.get(k))
     names = [x for x in (g("_chemical_name_mineral"), g("_chemical_name_common"), g("_chemical_name_systematic")) if x]
@@ -231,11 +231,11 @@ def cod_info(st):
     dup = g("_cod_duplicate_entry")
     warn = []
     if flag == "warnings":
-        warn.append("entrée signalée « warnings » par la COD")
+        warn.append("entry flagged \"warnings\" by the COD")
     if g("_cod_related_optimal_struct"):
-        warn.append("la COD indique une meilleure détermination : %s" % g("_cod_related_optimal_struct"))
+        warn.append("the COD points to a better determination: %s" % g("_cod_related_optimal_struct"))
     if "powder" in method:
-        warn.append("structure déterminée sur poudre")
+        warn.append("structure determined from powder data")
     if warn:
         info["warning"] = " ; ".join(warn)
     info = {k: v for k, v in info.items() if v not in (None, "", [])}
@@ -260,7 +260,7 @@ def _cod_job(args):
         return dict(base, status="error: %s" % e, info=json.dumps({"relpath": rel}))
     info, name, excl = cod_info(st)
     info["relpath"] = rel
-    if excl:        # écartée : la fiche est gardée, les raies ne sont pas calculées
+    if excl:        # excluded: the record is kept, the lines are not calculated
         meta = dict(st.get("meta") or {})
         rec = dict(base, status="excluded: " + excl, name=name or meta.get("name", ""), formula=meta.get("formula", ""),
                    sg=meta.get("sg", ""), temp_K=meta.get("temp_K"), elements="", nlines=0, lines=None)
@@ -277,7 +277,7 @@ def _cod_job(args):
 
 
 def scan_cod(root):
-    """Parcourt la copie locale. -> {identifiant: (chemin relatif, taille:date)}"""
+    """Walk the local copy. -> {identifier: (relative path, size:date)}"""
     out = {}
     stack = [root]
     while stack:
@@ -299,38 +299,38 @@ def scan_cod(root):
 
 
 def _eta(sec):
-    return "%.0f min" % (sec / 60) if sec < 5400 else "%.1f h" % (sec / 3600) if sec < 172800 else "%.1f jours" % (sec / 86400)
+    return "%.0f min" % (sec / 60) if sec < 5400 else "%.1f h" % (sec / 3600) if sec < 172800 else "%.1f days" % (sec / 86400)
 
 
 def build_cod(con, root, workers, limit=None, rebuild=False):
     root = cod_dir(con, root)
     if not os.path.isdir(root):
-        sys.exit("copie locale de la COD introuvable (%s) : lancer d'abord « pm_index.py cod-sync »" % root)
+        sys.exit("local copy of the COD not found (%s): run \"pm_index.py cod-sync\" first" % root)
     if not pc.have_gemmi():
-        print("[COD] attention : module gemmi absent. Les fichiers sans opérateurs de symétrie (quelques pour cent)\n"
-              "      seront laissés de côté ; installer avec :  %s -m pip install gemmi  puis relancer." % sys.executable, flush=True)
-    print("[COD] parcours de %s…" % root, flush=True)
+        print("[COD] warning: gemmi module missing. Files without symmetry operators (a few percent)\n"
+              "      will be skipped; install it with:  %s -m pip install gemmi  and run again." % sys.executable, flush=True)
+    print("[COD] scanning %s…" % root, flush=True)
     files = scan_cod(root)
     if not files:
-        sys.exit("aucun fichier CIF de la COD (7 chiffres .cif) dans %s" % root)
+        sys.exit("no COD CIF file (7 digits .cif) in %s" % root)
     have = {} if rebuild else known(con, "COD")
     todo = [(root, rel, stamp) for ident, (rel, stamp) in sorted(files.items()) if have.get(ident) != stamp]
     nmiss = len(todo)
     if limit:
         todo = todo[::max(1, len(todo) // limit)][:limit]
     gone = [i for i in known(con, "COD") if i not in files]
-    print("[COD] %d fichiers, %d déjà dans l'index, %d à traiter%s" % (
-        len(files), len(files) - nmiss, len(todo), ", %d retirés de la COD" % len(gone) if gone else ""))
+    print("[COD] %d files, %d already in the index, %d to process%s" % (
+        len(files), len(files) - nmiss, len(todo), ", %d removed from the COD" % len(gone) if gone else ""))
     con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", ("root:COD", root))
-    if gone and len(gone) < 0.2 * len(files):     # entrées supprimées en amont (pas un dossier incomplet)
+    if gone and len(gone) < 0.2 * len(files):     # entries deleted upstream (not an incomplete folder)
         con.executemany("DELETE FROM entries WHERE source='COD' AND ident=?", [(i,) for i in gone])
     con.commit()
     if not todo:
         return 0
     import random
-    random.Random(0).shuffle(todo)     # ordre mélangé : la vitesse affichée est représentative dès le début
+    random.Random(0).shuffle(todo)     # shuffled order: the displayed speed is representative from the start
     workers = workers if len(todo) > 50 else 1
-    print("[COD] %d processus en parallèle (%d cœurs) ; avancement affiché toutes les 30 s"
+    print("[COD] %d parallel processes (%d cores); progress shown every 30 s"
           % (workers, os.cpu_count() or 1), flush=True)
     done, batch = 0, []
     if workers > 1 and len(todo) > 50:
@@ -354,47 +354,47 @@ def build_cod(con, root, workers, limit=None, rebuild=False):
                 if pool:
                     seen.update(w.pid for w in pool._pool)
                     if len(seen) > workers:
-                        msg = "   ATTENTION : %d processus de calcul ont planté et été relancés" % (len(seen) - workers)
-                print("   %d/%d  (%.1f/s, reste ~%s)%s" % (done, len(todo), rate, _eta((len(todo) - done) / rate), msg), flush=True)
+                        msg = "   WARNING: %d worker processes crashed and were restarted" % (len(seen) - workers)
+                print("   %d/%d  (%.1f/s, ~%s left)%s" % (done, len(todo), rate, _eta((len(todo) - done) / rate), msg), flush=True)
     except KeyboardInterrupt:
-        print("\ninterrompu : ce qui est fait est conservé, relancer la même commande pour continuer")
+        print("\ninterrupted: the work done is kept, run the same command again to continue")
     finally:
         insert(con, batch)
         if pool:
             pool.terminate()
     dt = time.time() - t0
-    print("[COD] %d entrées traitées en %.1f min (%.0f par seconde)" % (done, dt / 60, done / max(dt, 1e-9)))
+    print("[COD] %d entries processed in %.1f min (%.0f per second)" % (done, dt / 60, done / max(dt, 1e-9)))
     return done
 
 
 def _mirror_ok(dest):
-    """Le dossier peut-il recevoir la copie ? (rsync --delete efface ce qui n'est pas dans la COD)"""
+    """Can the folder receive the copy? (rsync --delete erases what is not in the COD)"""
     if not os.path.isdir(dest):
         return True
     names = [n for n in os.listdir(dest) if not n.startswith(".")]
     if os.path.exists(os.path.join(dest, COD_MARK)) or not names:
         return True
-    return all(re.match(r"^\d$", n) for n in names)        # déjà une arborescence COD (1 … 9)
+    return all(re.match(r"^\d$", n) for n in names)        # already a COD tree (1 … 9)
 
 
 def cod_sync(dest, archive=False, url=None):
-    """Crée ou met à jour la copie locale des CIF de la COD (rsync ; --archive : archive HTTP)."""
+    """Create or update the local copy of the COD CIF files (rsync; --archive: HTTP archive)."""
     dest = os.path.abspath(os.path.expanduser(dest))
     if not _mirror_ok(dest):
-        sys.exit("%s contient autre chose que la COD : choisir un dossier vide ou dédié (--cod-dir)" % dest)
+        sys.exit("%s contains something other than the COD: choose an empty or dedicated folder (--cod-dir)" % dest)
     os.makedirs(dest, exist_ok=True)
     with open(os.path.join(dest, COD_MARK), "w") as f:
-        f.write("copie locale de la COD, entretenue par pm_index.py cod-sync\n")
+        f.write("local copy of the COD, maintained by pm_index.py cod-sync\n")
     free = shutil.disk_usage(dest).free / 1e9
-    print("[COD] dossier : %s   (espace libre : %.0f Go)" % (dest, free), flush=True)
+    print("[COD] folder: %s   (free space: %.0f GB)" % (dest, free), flush=True)
     if archive:
         return _cod_sync_archive(dest, url or COD_ARCHIVE)
     rs = shutil.which("rsync")
     if not rs:
-        sys.exit("rsync introuvable : relancer avec --archive")
+        sys.exit("rsync not found: run again with --archive")
     cmd = [rs, "-a", "-v", "--delete", "--exclude", COD_MARK, COD_RSYNC, dest + os.sep]
     print("[COD] " + " ".join(cmd), flush=True)
-    print("[COD] première copie : longue (toute la collection) ; les suivantes ne prennent que les nouveautés.", flush=True)
+    print("[COD] first copy: long (the whole collection); later ones only fetch what is new.", flush=True)
     t0, n, last = time.time(), 0, time.time()
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
@@ -405,25 +405,25 @@ def cod_sync(dest, archive=False, url=None):
                 n += 1
                 if time.time() - last > 10:
                     last = time.time()
-                    print("   %d fichiers reçus (%.0f min) … %s" % (n, (time.time() - t0) / 60, ln[-24:]), flush=True)
+                    print("   %d files received (%.0f min) … %s" % (n, (time.time() - t0) / 60, ln[-24:]), flush=True)
             elif ln:
                 tail = (tail + [ln])[-8:]
         rc = p.wait()
     except KeyboardInterrupt:
         p.terminate()
-        print("\ninterrompu : relancer la même commande pour reprendre là où la copie s'est arrêtée")
+        print("\ninterrupted: run the same command again to resume where the copy stopped")
         return 1
     if rc != 0:
         print("\n".join(tail))
-        print("[COD] rsync a échoué (code %d). Si le port 873 est bloqué par le réseau, essayer :\n"
-              "      pm_index.py cod-sync --archive   (archive HTTP, mise à jour par la COD tous les 3-4 mois)" % rc)
+        print("[COD] rsync failed (code %d). If port 873 is blocked by the network, try:\n"
+              "      pm_index.py cod-sync --archive   (HTTP archive, updated by the COD every 3-4 months)" % rc)
         return rc
-    print("[COD] copie à jour : %d fichiers reçus ou modifiés en %.1f min" % (n, (time.time() - t0) / 60))
+    print("[COD] copy up to date: %d files received or changed in %.1f min" % (n, (time.time() - t0) / 60))
     return 0
 
 
 def _download_resume(url, path):
-    """Télécharge url dans path en reprenant là où une coupure s'est produite (requêtes HTTP Range)."""
+    """Download url to path, resuming where a cut occurred (HTTP Range requests)."""
     import urllib.request, urllib.error
     total, fails, last, t0 = None, 0, time.time(), time.time()
     while True:
@@ -435,7 +435,7 @@ def _download_resume(url, path):
             req.add_header("Range", "bytes=%d-" % have)
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
-                if have and resp.status != 206:           # le serveur ignore la reprise : on repart de zéro
+                if have and resp.status != 206:           # the server ignores resuming: start again from zero
                     have = 0
                 rng = resp.headers.get("Content-Range")   # bytes a-b/total
                 if rng and "/" in rng and rng.split("/")[-1].isdigit():
@@ -452,41 +452,41 @@ def _download_resume(url, path):
                         if time.time() - last > 10:
                             last = time.time()
                             done = f.tell()
-                            print("   %.2f Go%s  (%.0f min)" % (done / 1e9, " sur %.2f (%.0f %%)" % (total / 1e9, 100.0 * done / total)
+                            print("   %.2f GB%s  (%.0f min)" % (done / 1e9, " of %.2f (%.0f %%)" % (total / 1e9, 100.0 * done / total)
                                                               if total else "", (time.time() - t0) / 60), flush=True)
         except urllib.error.HTTPError as e:
-            if e.code == 416:                             # plage hors fichier : tout est déjà là
+            if e.code == 416:                             # range beyond the file: everything is already there
                 return True
             fails += 1
         except KeyboardInterrupt:
-            print("\ninterrompu : relancer la même commande pour reprendre le téléchargement")
+            print("\ninterrupted: run the same command again to resume the download")
             return False
         except Exception as e:
             fails += 1
-            print("   coupure (%s) : reprise…" % str(e)[:60], flush=True)
-        if total is None and fails == 0:                  # taille inconnue et fin de flux normale
+            print("   connection cut (%s): resuming…" % str(e)[:60], flush=True)
+        if total is None and fails == 0:                  # unknown size and normal end of stream
             return True
         if fails >= 30:
-            print("[COD] trop de coupures successives : relancer la même commande plus tard (le téléchargement reprendra)")
+            print("[COD] too many successive cuts: run the same command later (the download will resume)")
             return False
         if fails:
             time.sleep(min(60, 3 * fails))
 
 
 def _cod_sync_archive(dest, url, keep=False):
-    """Télécharge l'archive de la COD (avec reprise) à côté du dossier, puis en extrait les CIF."""
+    """Download the COD archive (with resume) next to the folder, then extract the CIF files."""
     import tarfile
     if url == COD_ARCHIVE:
         try:
             import lzma  # noqa: F401
-            url = COD_ARCHIVE[:-4] + ".txz"               # même contenu, nettement plus compact
+            url = COD_ARCHIVE[:-4] + ".txz"               # same content, much more compact
         except ImportError:
             pass
     arch = os.path.join(os.path.dirname(dest.rstrip(os.sep)) or dest, os.path.basename(url) + ".part")
-    print("[COD] téléchargement de %s\n      vers %s (reprise automatique après coupure)" % (url, arch), flush=True)
+    print("[COD] downloading %s\n      to %s (automatic resume after a cut)" % (url, arch), flush=True)
     if not _download_resume(url, arch):
         return 1
-    print("[COD] téléchargement terminé (%.2f Go) ; extraction des CIF…" % (os.path.getsize(arch) / 1e9), flush=True)
+    print("[COD] download finished (%.2f GB); extracting the CIF files…" % (os.path.getsize(arch) / 1e9), flush=True)
     t0, n, nskip, last = time.time(), 0, 0, time.time()
     part = re.compile(r"^[0-9A-Za-z_.-]+$")
     try:
@@ -518,20 +518,20 @@ def _cod_sync_archive(dest, url, keep=False):
                 n += 1
                 if time.time() - last > 10:
                     last = time.time()
-                    print("   %d fichiers extraits (%.0f min)" % (n + nskip, (time.time() - t0) / 60), flush=True)
+                    print("   %d files extracted (%.0f min)" % (n + nskip, (time.time() - t0) / 60), flush=True)
     except (tarfile.ReadError, EOFError, OSError) as e:
-        print("[COD] archive illisible ou incomplète (%s) : supprimer %s et relancer" % (e, arch))
+        print("[COD] unreadable or incomplete archive (%s): delete %s and run again" % (e, arch))
         return 1
-    print("[COD] %d fichiers CIF extraits (%d déjà présents) en %.1f min" % (n, nskip, (time.time() - t0) / 60))
+    print("[COD] %d CIF files extracted (%d already present) in %.1f min" % (n, nskip, (time.time() - t0) / 60))
     if (n + nskip) and not keep:
         os.remove(arch)
     return 0 if (n + nskip) else 1
 
 
-# ---- source : CSD locale (API Python du CCDC, en sous-processus) -------------------------
-CSD_MISSING = ("Python du CCDC introuvable : donner --csd-python CHEMIN\n"
-               "  Windows : dir /s /b \"C:\\Program Files\\CCDC\\python.exe\" pour le trouver\n"
-               "  macOS   : ls ~/CCDC/*/csd-python-api/miniconda/bin/python")
+# ---- source: local CSD (CCDC Python API, in a sub-process) ---------------------------------
+CSD_MISSING = ("CCDC Python not found: give --csd-python PATH\n"
+               "  Windows: dir /s /b \"C:\\Program Files\\CCDC\\python.exe\" to find it\n"
+               "  macOS  : ls ~/CCDC/*/csd-python-api/miniconda/bin/python")
 
 
 def find_csd_python(hint=None):
@@ -542,7 +542,7 @@ def find_csd_python(hint=None):
                 "CCDC/Python_API_*/miniconda/bin/python", "CCDC/**/miniconda/bin/python"):
         cands += sorted(glob.glob(os.path.join(home, pat), recursive=True))
     cands += sorted(glob.glob("/Applications/CCDC/**/miniconda/bin/python", recursive=True))
-    if os.name == "nt":   # Windows : python.exe est à la racine de miniconda (pas dans bin)
+    if os.name == "nt":   # Windows: python.exe is at the root of miniconda (not in bin)
         roots = [os.environ.get(k, "") for k in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "LOCALAPPDATA", "APPDATA")]
         roots += [home, "C:\\"]
         for root in filter(None, roots):
@@ -560,10 +560,10 @@ def build_csd(con, csd_python, workers, limit=None, rebuild=False):
     if not py:
         sys.exit(CSD_MISSING)
     worker = os.path.join(HERE, "csd_pm_worker.py")
-    print("[CSD] lecture de la liste des refcodes (%s)…" % py, flush=True)
+    print("[CSD] reading the list of refcodes (%s)…" % py, flush=True)
     out = subprocess.run([py, worker, "list"], capture_output=True, text=True)
     if out.returncode != 0:
-        sys.exit("échec du worker CSD :\n" + out.stderr[-2000:])
+        sys.exit("CSD worker failed:\n" + out.stderr[-2000:])
     ids, version = [], ""
     for ln in out.stdout.splitlines():
         if ln.startswith("#version"):
@@ -574,9 +574,9 @@ def build_csd(con, csd_python, workers, limit=None, rebuild=False):
     todo = [(k, i) for k, i in enumerate(ids) if i not in have]
     nmiss = len(todo)
     if limit:
-        # échantillon réparti dans toute la base (les premiers refcodes, anciens, ne sont pas représentatifs)
+        # sample spread over the whole database (the first, older refcodes are not representative)
         todo = todo[::max(1, len(todo) // limit)][:limit]
-    print("[CSD %s] %d refcodes, %d déjà dans l'index, %d à traiter" % (version, len(ids), len(ids) - nmiss, len(todo)))
+    print("[CSD %s] %d refcodes, %d already in the index, %d to process" % (version, len(ids), len(ids) - nmiss, len(todo)))
     con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", ("csd_version", version))
     con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", ("csd_python", py))
     con.commit()
@@ -620,22 +620,22 @@ def build_csd(con, csd_python, workers, limit=None, rebuild=False):
                 insert(con, batch)
                 batch = []
                 rate = done / (time.time() - t0)
-                print("   %d/%d  (%.0f/s, reste ~%.0f min)" % (done, len(todo), rate, (len(todo) - done) / rate / 60), flush=True)
+                print("   %d/%d  (%.0f/s, ~%.0f min left)" % (done, len(todo), rate, (len(todo) - done) / rate / 60), flush=True)
     except KeyboardInterrupt:
-        print("\ninterrompu : ce qui est fait est conservé, relancer la même commande pour continuer")
+        print("\ninterrupted: the work done is kept, run the same command again to continue")
     finally:
         insert(con, batch)
         for p in procs:
             p.terminate()
     dt = time.time() - t0
-    print("[CSD] %d entrées ajoutées en %.1f min (%.0f par seconde avec %d workers)" % (done, dt / 60, done / max(dt, 1e-9), workers))
+    print("[CSD] %d entries added in %.1f min (%.0f per second with %d workers)" % (done, dt / 60, done / max(dt, 1e-9), workers))
     return done
 
 
-# ---- lecture de l'index pour la recherche ------------------------------------------------
+# ---- reading the index for the search -------------------------------------------------------
 def load_index(db):
-    """-> dict : ids, bins (n, N_STORE) int32 (-1 = vide), inten float32, hkl int8 (n, N_STORE, 3), cell (n, 6).
-    Cache .npz à côté de la base."""
+    """-> dict: ids, bins (n, N_STORE) int32 (-1 = empty), inten float32, hkl int8 (n, N_STORE, 3), cell (n, 6).
+    .npz cache next to the database."""
     con = open_db(db)
     n, mx = con.execute("SELECT COUNT(*), COALESCE(MAX(id),0) FROM entries WHERE status='ok'").fetchone()
     tot = con.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
@@ -679,7 +679,7 @@ def get_row(con, ident_or_id):
 
 
 def get_cifs(con, rows):
-    """Texte CIF de plusieurs entrées, relu dans leur source (un seul lancement du Python du CCDC). -> {id: texte}"""
+    """CIF text of several entries, read again from their source (a single run of the CCDC Python). -> {id: text}"""
     out = {}
     csd = [r for r in rows if r["source"] == "CSD"]
     if csd:
@@ -711,35 +711,35 @@ def get_cifs(con, rows):
 
 
 def get_structure(con, row):
-    """Relit la structure complète dans sa source (dossier de CIF ou CSD). -> (structure, texte CIF)."""
+    """Read the full structure again from its source (CIF folder or CSD). -> (structure, CIF text)."""
     txt = get_cifs(con, [row])[row["id"]]
     if not txt:
-        raise ValueError("structure illisible dans sa source")
+        raise ValueError("structure unreadable in its source")
     return pc.structure_from_cif(txt), txt
 
 
 def open_in_mercury(cif_text, ident):
-    """Écrit le CIF dans un fichier temporaire et l'ouvre dans Mercury. -> message"""
+    """Write the CIF to a temporary file and open it in Mercury. -> message"""
     path = os.path.join(tempfile.gettempdir(), "pm_%s.cif" % "".join(c if c.isalnum() else "_" for c in ident))
     with open(path, "w") as f:
         f.write(cif_text)
     apps = glob.glob(os.path.expanduser("~/CCDC/**/[Mm]ercury.app"), recursive=True) + glob.glob("/Applications/**/[Mm]ercury.app", recursive=True)
     if sys.platform == "darwin" and apps:
         subprocess.Popen(["open", "-a", apps[0], path])
-        return "Ouvert dans Mercury : " + path
+        return "Opened in Mercury: " + path
     if sys.platform == "darwin":
         subprocess.Popen(["open", path])
-        return "Mercury introuvable dans ~/CCDC : CIF ouvert avec l'application par défaut (%s)" % path
+        return "Mercury not found in ~/CCDC: CIF opened with the default application (%s)" % path
     if os.name == "nt":
         exes = []
         for root in filter(None, (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), os.path.expanduser("~"))):
             exes += glob.glob(os.path.join(root, "CCDC", "**", "mercury.exe"), recursive=True)
         if exes:
             subprocess.Popen([sorted(exes)[-1], path])
-            return "Ouvert dans Mercury : " + path
+            return "Opened in Mercury: " + path
         os.startfile(path)
-        return "Mercury introuvable : CIF ouvert avec l'application par défaut (%s)" % path
-    return "Mercury introuvable ; CIF écrit ici : " + path
+        return "Mercury not found: CIF opened with the default application (%s)" % path
+    return "Mercury not found; CIF written here: " + path
 
 
 def format_info(row):
@@ -750,31 +750,31 @@ def format_info(row):
         if v not in (None, "", [], "?"):
             L.append("  %-22s %s" % (lab, v))
 
-    add("Nom", row["name"])
-    add("Synonymes", "; ".join(info.get("synonyms") or []))
-    add("Formule", row["formula"])
-    add("Groupe d'espace", row["sg"])
+    add("Name", row["name"])
+    add("Synonyms", "; ".join(info.get("synonyms") or []))
+    add("Formula", row["formula"])
+    add("Space group", row["sg"])
     if row["a"]:
-        add("Maille (Å, °)", "%.4f %.4f %.4f  %.3f %.3f %.3f" % tuple(row[k] for k in ("a", "b", "c", "al", "be", "ga")))
+        add("Cell (Å, °)", "%.4f %.4f %.4f  %.3f %.3f %.3f" % tuple(row[k] for k in ("a", "b", "c", "al", "be", "ga")))
         add("Volume (Å³)", "%.2f" % row["vol"] if row["vol"] else None)
     add("Z, Z'", " / ".join(str(info[k]) for k in ("z", "zprime") if info.get(k) is not None))
-    add("Densité calc.", info.get("density"))
-    add("Température (K)", row["temp_K"])
-    add("Pression", info.get("pressure"))
-    add("Facteur R (%)", info.get("rfac"))
-    add("Polymorphe", info.get("polymorph"))
-    add("Couleur / faciès", " / ".join(x for x in (info.get("color"), info.get("habit")) if x))
-    add("Point de fusion", info.get("melting_point"))
-    add("Désordre", info.get("disorder"))
-    add("Remarques", info.get("remarks"))
-    add("Auteurs", info.get("authors"))
-    add("Référence", " ".join(str(x) for x in (info.get("journal"), info.get("volume"), info.get("page"), "(%s)" % int(info["year"]) if info.get("year") else None) if x))
+    add("Calc. density", info.get("density"))
+    add("Temperature (K)", row["temp_K"])
+    add("Pressure", info.get("pressure"))
+    add("R factor (%)", info.get("rfac"))
+    add("Polymorph", info.get("polymorph"))
+    add("Colour / habit", " / ".join(x for x in (info.get("color"), info.get("habit")) if x))
+    add("Melting point", info.get("melting_point"))
+    add("Disorder", info.get("disorder"))
+    add("Remarks", info.get("remarks"))
+    add("Authors", info.get("authors"))
+    add("Reference", " ".join(str(x) for x in (info.get("journal"), info.get("volume"), info.get("page"), "(%s)" % int(info["year"]) if info.get("year") else None) if x))
     add("DOI", info.get("doi"))
-    add("N° CCDC", info.get("ccdc_number"))
+    add("CCDC no.", info.get("ccdc_number"))
     if row["source"] == "COD":
-        add("Fiche COD", "https://www.crystallography.net/cod/%s.html" % row["ident"])
-    add("Avertissement", info.get("warning"))
-    add("État dans l'index", "%s, %s raies, ajoutée le %s" % (row["status"], row["nlines"], row["added"]))
+        add("COD page", "https://www.crystallography.net/cod/%s.html" % row["ident"])
+    add("Warning", info.get("warning"))
+    add("Index status", "%s, %s lines, added on %s" % (row["status"], row["nlines"], row["added"]))
     return "\n".join(L)
 
 
@@ -791,13 +791,13 @@ def main():
     ap.add_argument("--csd", action="store_true")
     ap.add_argument("--csd-python")
     ap.add_argument("--cif-dir")
-    ap.add_argument("--source", help="nom donné au dossier de CIF (défaut : nom du dossier)")
-    ap.add_argument("--cod", action="store_true", help="indexer la copie locale de la COD (voir cod-sync)")
-    ap.add_argument("--cod-dir", help="dossier de la copie locale de la COD (défaut : ~/COD/cif)")
-    ap.add_argument("--archive", action="store_true", help="cod-sync : archive HTTP au lieu de rsync")
+    ap.add_argument("--source", help="name given to the CIF folder (default: the folder name)")
+    ap.add_argument("--cod", action="store_true", help="index the local copy of the COD (see cod-sync)")
+    ap.add_argument("--cod-dir", help="folder of the local COD copy (default: ~/COD/cif)")
+    ap.add_argument("--archive", action="store_true", help="cod-sync: HTTP archive instead of rsync")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
-    ap.add_argument("--limit", type=int, help="ne traiter que N nouvelles entrées (essai)")
-    ap.add_argument("--rebuild", action="store_true", help="avec --csd : recalculer toutes les entrées, y compris celles déjà dans l'index")
+    ap.add_argument("--limit", type=int, help="process only N new entries (test)")
+    ap.add_argument("--rebuild", action="store_true", help="with --csd: recalculate all entries, including those already in the index")
     a = ap.parse_args()
     if a.cmd == "bench":
         py = find_csd_python(a.csd_python) or sys.exit(CSD_MISSING)
@@ -810,10 +810,10 @@ def main():
         if rc == 0:
             con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", ("root:COD", dest))
             con.commit()
-            print("Étape suivante :  pm_index.py build --cod")
+            print("Next step:  pm_index.py build --cod")
         sys.exit(rc)
     if a.cmd == "build":
-        con.execute("PRAGMA journal_mode=WAL")      # écritures rapides pendant la construction
+        con.execute("PRAGMA journal_mode=WAL")      # fast writes during the build
         if a.cod:
             build_cod(con, a.cod_dir, a.workers, a.limit, a.rebuild)
         if a.cif_dir:
@@ -821,17 +821,17 @@ def main():
         if a.csd:
             build_csd(con, a.csd_python, a.workers, a.limit, a.rebuild)
         if not (a.cif_dir or a.csd or a.cod):
-            sys.exit("donner --csd, --cod et/ou --cif-dir DOSSIER")
+            sys.exit("give --csd, --cod and/or --cif-dir FOLDER")
     if a.cmd == "build":
         con.commit()
-        con.execute("PRAGMA journal_mode=DELETE")   # fichier unique, lisible aussi par les comptes sans droit d'écriture
-        print("Préparation du cache de recherche…", flush=True)
+        con.execute("PRAGMA journal_mode=DELETE")   # single file, also readable by accounts without write access
+        print("Preparing the search cache…", flush=True)
         load_index(a.db)
     if a.cmd in ("build", "stats"):
-        print("Index %s (%.1f Mo)" % (a.db, os.path.getsize(a.db) / 1e6))
+        print("Index %s (%.1f MB)" % (a.db, os.path.getsize(a.db) / 1e6))
         for src, n, ok, noc, exc in con.execute("SELECT source, COUNT(*), SUM(status='ok'), SUM(status='nocoords'), "
                                                 "SUM(status LIKE 'excluded%') FROM entries GROUP BY source"):
-            print("  %-12s %8d entrées : %d utilisables, %d sans coordonnées, %d écartées, %d en erreur" % (src, n, ok, noc, exc, n - ok - noc - exc))
+            print("  %-12s %8d entries: %d usable, %d without coordinates, %d excluded, %d with errors" % (src, n, ok, noc, exc, n - ok - noc - exc))
         for st, n in con.execute("SELECT status, COUNT(*) FROM entries WHERE source='COD' AND status LIKE 'excluded%' "
                                  "AND status NOT LIKE 'excluded: duplicate%' GROUP BY status"):
             print("       COD %-28s %d" % (st, n))
@@ -841,7 +841,7 @@ def main():
     if a.cmd in ("info", "view"):
         row = get_row(con, a.ident)
         if row is None:
-            sys.exit("entrée inconnue : %s" % a.ident)
+            sys.exit("unknown entry: %s" % a.ident)
         print(format_info(row))
         if a.cmd == "view":
             print(view_in_mercury(con, row))

@@ -1,7 +1,7 @@
-"""pm_core : lecture de structures et calcul des raies de diffraction (numpy seul).
+"""pm_core: reading structures and calculating diffraction lines (numpy only).
 
-Utilisé par l'index (pm_index.py), le worker CSD (csd_pm_worker.py) et la recherche
-(pm_search.py). Aucune dépendance à GSAS-II ni à l'API du CCDC.
+Used by the index (pm_index.py), the CSD worker (csd_pm_worker.py) and the search
+(pm_search.py). No dependency on GSAS-II or on the CCDC API.
 """
 import os
 import re
@@ -10,25 +10,25 @@ import numpy as np
 
 from pm_f0 import F0
 
-# ---- grille commune en ln(d) : un pas = 0,025 % en d ------------------------------------
-D_MIN_STORE = 1.5        # Å : raies conservées dans l'index (2θ ≤ 61,8° en Cu Kα)
+# ---- common ln(d) grid: one step = 0.025 % in d -------------------------------------------
+D_MIN_STORE = 1.5        # Å: lines kept in the index (2θ ≤ 61.8° with Cu Kα)
 D_MAX_STORE = 60.0
 LOG_STEP = 2.5e-4
-N_STORE = 48             # raies les plus fortes conservées par entrée
-MAX_HKL_STORE = 3000     # réflexions calculées au plus par entrée de l'index (dmin relevé pour les grandes mailles)
-B_OVERALL = 3.0          # Å², agitation thermique globale (Uiso ≈ 0,038)
+N_STORE = 48             # strongest lines kept per entry
+MAX_HKL_STORE = 3000     # max. reflections calculated per index entry (dmin raised for large cells)
+B_OVERALL = 3.0          # Å², overall thermal motion (Uiso ≈ 0.038)
 CU_KA1 = 1.540598
 
 
 def shared_db_path():
-    """Emplacement commun à tous les utilisateurs de l'ordinateur."""
+    """Location shared by all users of the computer."""
     if os.name == "nt":
         return os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "GSASII", "pm_index.sqlite")
     return "/Users/Shared/GSASII/pm_index.sqlite" if sys.platform == "darwin" else "/usr/local/share/GSASII/pm_index.sqlite"
 
 
 def default_db():
-    """Index utilisé par défaut : variable PM_INDEX_DB, sinon celui de l'utilisateur (~/.GSASII), sinon l'index commun."""
+    """Default index: PM_INDEX_DB variable, otherwise the user's own (~/.GSASII), otherwise the shared index."""
     env = os.environ.get("PM_INDEX_DB")
     if env:
         return os.path.expanduser(env)
@@ -82,7 +82,7 @@ def _tokens(text):
 
 
 def parse_cif_blocks(text):
-    """Liste de blocs : chacun = (nom, {tag: valeur}, [ {tag: [valeurs]} ... ])."""
+    """List of blocks: each = (name, {tag: value}, [ {tag: [values]} ... ])."""
     blocks = []
     tags, loops, name = None, None, None
     toks = list(_tokens(text))
@@ -141,13 +141,13 @@ def _num(s, default=None):
 
 
 def element_of(sym, allowed=None):
-    """Symbole d'élément à partir d'un type ou d'une étiquette d'atome (C1, O2-, Fe3+, D, Wat1...).
-    allowed : éléments de la formule brute, pour trancher les étiquettes ambiguës (HO1 = H ou Ho ?)."""
+    """Element symbol from an atom type or label (C1, O2-, Fe3+, D, Wat1...).
+    allowed: elements of the formula, to resolve ambiguous labels (HO1 = H or Ho?)."""
     sym = sym.strip()
     m = re.match(r"^([A-Za-z]{1,2})", sym)
     if not m:
         return None
-    if re.match(r"^(wat|h2o|ow)", sym, re.I):      # molécule d'eau des fichiers de minéraux (AMCSD)
+    if re.match(r"^(wat|h2o|ow)", sym, re.I):      # water molecule in mineral files (AMCSD)
         return "O"
     s = m.group(1)
     two = s[0].upper() + s[1:].lower()
@@ -167,7 +167,7 @@ def element_of(sym, allowed=None):
 
 
 def formula_elements(formula):
-    """Éléments cités dans une formule brute (D compté comme H). -> set, vide si illisible."""
+    """Elements named in a formula (D counted as H). -> set, empty if unreadable."""
     out = set()
     for e in re.findall(r"[A-Z][a-z]?", formula or ""):
         if e in ("D", "T"):
@@ -195,7 +195,7 @@ def _op_key(op):
 
 
 def _is_group(ops):
-    """La liste d'opérateurs est-elle fermée pour la composition (modulo les translations de réseau) ?"""
+    """Is the list of operators closed under composition (modulo lattice translations)?"""
     keys = {_op_key(o) for o in ops}
     if len(keys) != len(ops):
         return False
@@ -207,7 +207,7 @@ def _is_group(ops):
 
 
 def _formula_count(formula):
-    """Nombre d'atomes autres que H dans une formule brute (0 si illisible)."""
+    """Number of non-H atoms in a formula (0 if unreadable)."""
     n = 0.0
     for el, num in re.findall(r"([A-Z][a-z]?)(\d*\.?\d*)", formula or ""):
         if el in ("H", "D", "T") or el not in F0:
@@ -220,7 +220,7 @@ def _formula_count(formula):
 
 
 def _content_count(ops, atoms):
-    """Nombre d'atomes autres que H dans la maille (somme des occupations après symétrie)."""
+    """Number of non-H atoms in the cell (sum of occupancies after symmetry)."""
     els, xyz, occ, _ = expand_atoms(ops, [a for a in atoms if a[0] != "H"])
     return float(np.sum(occ)) if len(els) else 0.0
 
@@ -234,8 +234,8 @@ def _op_keys(trip):
 
 
 def ops_from_symbol(hall, hm, cell):
-    """Opérateurs de symétrie déduits du symbole de Hall ou d'Hermann-Mauguin quand le CIF ne les
-    donne pas (module gemmi nécessaire). -> liste de triplets 'x,y,z' ou None."""
+    """Symmetry operators derived from the Hall or Hermann-Mauguin symbol when the CIF does not give
+    them (gemmi module needed). -> list of 'x,y,z' triplets or None."""
     key = (hall, hm, round(cell[3]), round(cell[5]))
     if key in _HALL_CACHE:
         return _HALL_CACHE[key]
@@ -258,7 +258,7 @@ def ops_from_symbol(hall, hm, cell):
         tries = [name, name.replace("_", " ")]
         if " " not in name:
             tries.append(name)
-        # ancienne notation des groupes cubiques : m 3 m -> m -3 m, m 3 -> m -3
+        # old notation of cubic groups: m 3 m -> m -3 m, m 3 -> m -3
         tries.append(re.sub(r"(?<=[A-Za-z] )3(?= |$)", "-3", name) if re.search(r"[mnda] 3( |$)", name) else name)
         tries.append(re.sub(r"\s+", " ", name.replace(":", " :")))
         for t in tries:
@@ -279,7 +279,7 @@ def parse_symop(s):
     t = np.zeros(3)
     parts = s.lower().replace(" ", "").split(",")
     if len(parts) != 3:
-        raise ValueError("opérateur de symétrie illisible : %r" % s)
+        raise ValueError("unreadable symmetry operator: %r" % s)
     for i, p in enumerate(parts):
         for m in re.finditer(r"([+-]?)(?:(\d+\.?\d*|\.\d+)(?:/(\d+))?\*?)?([xyz])|([+-]?)(\d+\.?\d*|\.\d+)(?:/(\d+))?", p):
             if m.group(4):
@@ -288,7 +288,7 @@ def parse_symop(s):
             elif m.group(6):
                 c = float(m.group(6)) / float(m.group(7) or 1)
                 t[i] += -c if m.group(5) == "-" else c
-    snap = np.rint(t * 24) / 24         # translations écrites en décimales tronquées (0.3333, 0.6667)
+    snap = np.rint(t * 24) / 24         # translations written as truncated decimals (0.3333, 0.6667)
     t = np.where(np.abs(t - snap) < 2e-3, snap, t)
     return R, t
 
@@ -297,7 +297,7 @@ SYMOP_TAGS = ("_space_group_symop_operation_xyz", "_symmetry_equiv_pos_as_xyz", 
 
 
 def structure_from_cif(text):
-    """Renvoie un dict structure : cell(6), ops[(R,t)], atoms[(el, x, y, z, occ, uiso|None)], meta."""
+    """Returns a structure dict: cell(6), ops[(R,t)], atoms[(el, x, y, z, occ, uiso|None)], meta."""
     best = None
     for name, tags, loops in parse_cif_blocks(text):
         cell = [_num(tags.get("_cell_length_" + k)) for k in "abc"] + [_num(tags.get("_cell_angle_" + k)) for k in ("alpha", "beta", "gamma")]
@@ -345,19 +345,19 @@ def structure_from_cif(text):
             if trip:
                 ops = [parse_symop(t) for t in trip]
                 ops_xyz = list(trip)
-                sym_from = "symbole"
+                sym_from = "symbol"
         elif ops and (hall or sg):
-            # liste d'opérateurs incomplète (centrage ou inversion oubliés) : le symbole fait foi
-            # quand ses opérateurs contiennent strictement ceux du CIF
+            # incomplete operator list (centring or inversion forgotten): the symbol prevails
+            # when its operators strictly contain those of the CIF
             trip = ops_from_symbol(hall, sg, cell)
             cifkeys = {_op_key(o) for o in ops} if trip else set()
             if trip and cifkeys != _op_keys(trip):
                 use = False
                 if len(ops) <= 48 and not _is_group(ops):
-                    use = True          # liste du CIF incohérente (ce n'est pas un groupe)
+                    use = True          # inconsistent CIF list (not a group)
                 elif len(trip) > len(ops) and cifkeys < _op_keys(trip):
-                    # sous-groupe du groupe annoncé : liste incomplète, ou symbole erroné ?
-                    # le contenu de la maille comparé à Z x formule tranche ; sans cela le CIF fait foi
+                    # subgroup of the stated group: incomplete list, or wrong symbol?
+                    # the cell contents compared with Z x formula decide; otherwise the CIF prevails
                     want = _formula_count(tags.get("_chemical_formula_sum")) * (_num(tags.get("_cell_formula_units_z")) or 0)
                     if want > 0 and atoms:
                         n_cif = _content_count(ops, atoms)
@@ -366,7 +366,7 @@ def structure_from_cif(text):
                 if use:
                     ops = [parse_symop(t) for t in trip]
                     ops_xyz = list(trip)
-                    sym_from = "symbole (liste d'opérateurs du CIF incomplète ou incohérente)"
+                    sym_from = "symbol (CIF operator list incomplete or inconsistent)"
         nosym = not ops
         if nosym:
             ops = [(np.eye(3), np.zeros(3))]
@@ -396,11 +396,11 @@ def structure_from_cif(text):
             return st
         best = best or st
     if best is None:
-        raise ValueError("pas de maille dans le CIF")
+        raise ValueError("no cell in the CIF")
     return best
 
 
-# ---- géométrie --------------------------------------------------------------------------
+# ---- geometry ---------------------------------------------------------------------------
 def metric(cell):
     a, b, c, al, be, ga = cell
     ca, cb, cg = np.cos(np.radians([al, be, ga]))
@@ -413,10 +413,10 @@ def cell_volume(cell):
 
 
 def gen_hkl(cell, dmin):
-    """Demi-sphère d'indices (une réflexion par paire de Friedel) avec d >= dmin."""
+    """Half-sphere of indices (one reflection per Friedel pair) with d >= dmin."""
     G = metric(cell)
     Gs = np.linalg.inv(G)
-    # bornes : |h| <= a_i / dmin projeté (longueur réelle / dmin)
+    # bounds: |h| <= a_i / dmin projected (real length / dmin)
     hmax = [int(np.floor(np.sqrt(G[i, i]) / dmin)) for i in range(3)]
     h = np.arange(0, hmax[0] + 1)
     k = np.arange(-hmax[1], hmax[1] + 1)
@@ -431,11 +431,11 @@ def gen_hkl(cell, dmin):
 
 
 def expand_atoms(ops, atoms):
-    """Applique la symétrie et retire les doublons. -> els, xyz, occ, uiso.
-    Doublons retirés : positions spéciales, mais aussi atomes répétés dans la liste d'origine
-    (les structures polymériques de la CSD sont livrées avec des copies par symétrie ou par
-    translation de certains atomes). Deux atomes du même élément au même endroit ne comptent
-    qu'une fois ; des éléments différents sur un même site (occupation mixte) sont conservés."""
+    """Apply the symmetry and remove duplicates. -> els, xyz, occ, uiso.
+    Duplicates removed: special positions, but also atoms repeated in the original list
+    (polymeric structures in the CSD come with symmetry or translation copies of some atoms).
+    Two atoms of the same element at the same place count once; different elements on the
+    same site (mixed occupancy) are kept."""
     els, pos, occ, uis = [], [], [], []
     Rs = np.array([o[0] for o in ops])
     ts = np.array([o[1] for o in ops])
@@ -458,7 +458,7 @@ def expand_atoms(ops, atoms):
 
 
 def unique_atoms(ops, atoms):
-    """Indices des atomes à garder : ceux dont l'orbite n'est pas déjà couverte par un atome précédent du même élément."""
+    """Indices of the atoms to keep: those whose orbit is not already covered by a previous atom of the same element."""
     Rs = np.array([o[0] for o in ops])
     ts = np.array([o[1] for o in ops])
     seen, keep = {}, []
@@ -474,7 +474,7 @@ def unique_atoms(ops, atoms):
 
 
 def f0_table(elements, s2):
-    """elements : liste de symboles ; s2 = (sinθ/λ)² ; -> dict el -> f(s2)."""
+    """elements: list of symbols; s2 = (sinθ/λ)²; -> dict el -> f(s2)."""
     out = {}
     for el in set(elements):
         c = F0.get(el) or F0["C"]
@@ -484,23 +484,23 @@ def f0_table(elements, s2):
 
 
 def structure_factors(st, dmin, b_overall=B_OVERALL, use_adp=False, budget=6.0e7, max_hkl=None):
-    """|F|² pour chaque hkl de la demi-sphère. -> hkl, d, F2, dmin_effectif.
-    max_hkl : plafond du nombre de réflexions (dmin relevé pour les grandes mailles)."""
+    """|F|² for each hkl of the half-sphere. -> hkl, d, F2, effective_dmin.
+    max_hkl: cap on the number of reflections (dmin raised for large cells)."""
     els, xyz, occ, uis = expand_atoms(st["ops"], st["atoms"])
     nat = len(els)
     if nat == 0:
-        raise ValueError("pas de coordonnées atomiques")
+        raise ValueError("no atomic coordinates")
     vol = cell_volume(st["cell"])
     if not (5.0 < vol < 5.0e6):
-        raise ValueError("volume de maille invraisemblable")
-    # nb de réflexions ~ (2π/3) V / d³ : on relève dmin si la maille est grande
+        raise ValueError("implausible cell volume")
+    # number of reflections ~ (2π/3) V / d³: dmin is raised for large cells
     if max_hkl and 2.094 * vol / dmin ** 3 > max_hkl:
         dmin = float((2.094 * vol / max_hkl) ** (1.0 / 3.0))
     if 2.094 * vol / dmin ** 3 * nat > budget:
         dmin = float((2.094 * vol * nat / budget) ** (1.0 / 3.0))
     hkl, d = gen_hkl(st["cell"], dmin)
     if len(hkl) == 0:
-        raise ValueError("aucune réflexion")
+        raise ValueError("no reflection")
     s2 = 1.0 / (4.0 * d * d)
     ftab = f0_table(els, s2)
     FA = np.zeros(len(hkl))
@@ -534,15 +534,15 @@ def structure_factors(st, dmin, b_overall=B_OVERALL, use_adp=False, budget=6.0e7
 
 
 def lp_factor(d, lam):
-    """Lorentz-polarisation (faisceau non polarisé), poudre, longueur d'onde constante."""
+    """Lorentz-polarisation (unpolarised beam), powder, constant wavelength."""
     st = np.clip(lam / (2.0 * np.asarray(d, float)), 1e-6, 0.999999)
     th = np.arcsin(st)
     return (1 + np.cos(2 * th) ** 2) / (np.sin(th) ** 2 * np.cos(th))
 
 
 def merged_lines(hkl, d, f2):
-    """Regroupe les réflexions de même d (à un pas de grille près).
-    -> bins, I (somme des F², sphère entière), hkl de la réflexion la plus forte de chaque groupe."""
+    """Group the reflections with the same d (within one grid step).
+    -> bins, I (sum of F², full sphere), hkl of the strongest reflection of each group."""
     b = d_to_bin(d)
     ok = (b >= 0) & (b < N_BINS)
     b, f2, hkl = b[ok], f2[ok], hkl[ok]
@@ -550,7 +550,7 @@ def merged_lines(hkl, d, f2):
         return np.zeros(0, np.int64), np.zeros(0), np.zeros((0, 3), np.int64)
     acc = np.bincount(b, weights=2.0 * f2, minlength=N_BINS)
     nz = np.nonzero(acc)[0]
-    # étiquette de groupe : cases adjacentes fusionnées par paquets de 3 au plus
+    # group label: adjacent bins merged in groups of at most 3
     lab = np.zeros(len(nz), np.int64)
     start = 0
     for i in range(1, len(nz)):
@@ -571,12 +571,12 @@ def merged_lines(hkl, d, f2):
 
 
 def stored_lines(st, n_store=N_STORE):
-    """Raies conservées dans l'index : les n plus fortes (classement avec LP Cu Kα).
-    -> bins uint16, intens float16 (somme m·F², 1 pour la plus forte), hkl int8 (n,3), dmin_effectif."""
+    """Lines kept in the index: the n strongest (ranked with Cu Kα LP).
+    -> bins uint16, intens float16 (sum m·F², 1 for the strongest), hkl int8 (n,3), effective_dmin."""
     hkl, d, f2, dmin_eff = structure_factors(st, D_MIN_STORE, budget=1.5e7, max_hkl=MAX_HKL_STORE)
     b, inten, rep = merged_lines(hkl, d, f2)
     if len(b) == 0:
-        raise ValueError("aucune raie")
+        raise ValueError("no line")
     rank = inten * lp_factor(bin_to_d(b), CU_KA1)
     o = np.argsort(-rank)[:n_store]
     b, inten, rep = b[o], inten[o], rep[o]
@@ -603,7 +603,7 @@ def elements_of(st):
 
 
 def formula_from_atoms(st):
-    """Contenu de la maille (somme des occupations après symétrie)."""
+    """Cell contents (sum of occupancies after symmetry)."""
     els, xyz, occ, _ = expand_atoms(st["ops"], st["atoms"])
     tot = {}
     for e, o in zip(els, occ):
@@ -613,7 +613,7 @@ def formula_from_atoms(st):
 
 
 def write_cif(path, name, cell, ops_xyz, atoms, sg="", extra=None):
-    """Écrit un CIF minimal. ops_xyz : liste de chaînes 'x,y,z' ; atoms : (label, el, x, y, z, occ, uiso)."""
+    """Write a minimal CIF. ops_xyz: list of 'x,y,z' strings; atoms: (label, el, x, y, z, occ, uiso)."""
     L = ["data_%s" % re.sub(r"\W", "_", name)]
     for k, v in (extra or {}).items():
         L.append("%s '%s'" % (k, v))
@@ -630,8 +630,8 @@ def write_cif(path, name, cell, ops_xyz, atoms, sg="", extra=None):
 
 
 def clean_cif(txt, cell=None, title="", comment=""):
-    """Réécrit un CIF minimal et propre pour l'affinement : maille donnée (sinon celle du CIF), opérateurs de
-    symétrie, atomes sans doublons, Uiso raisonnable quand le CIF n'en donne pas (0,038 ; 0,05 pour H)."""
+    """Rewrite a minimal, clean CIF for refinement: given cell (otherwise the CIF one), symmetry operators,
+    atoms without duplicates, sensible Uiso when the CIF gives none (0.038; 0.05 for H)."""
     st = structure_from_cif(txt)
     keep = unique_atoms(st["ops"], st["atoms"])
     m = st["meta"]

@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Recherche de phases à l'aveugle (search-match) dans GSAS-II — fenêtre interactive.
+"""Phase identification (search-match) in GSAS-II — interactive window.
 
-Menu : Export -> Entire project as -> (user) Phase search (search-match)
+Menu: Export -> Entire project as -> (user) Phase search (search-match)
 
-Le programme classe les références de l'index (CSD locale, dossiers de CIF) d'après le
-diagramme ouvert ; l'utilisateur regarde la superposition, retient une phase, et la recherche
-suivante porte sur ce qui reste. Fichiers nécessaires dans le même dossier : pm_session.py,
-pm_search.py, pm_index.py, pm_core.py, pm_f0.py, pm_gpx.py, pm_plot.py, csd_pm_worker.py.
+The program ranks the references of the index (local CSD, COD, CIF folders) against the open
+pattern; the user looks at the overlay, accepts a phase, and the next search works on what
+remains. Files needed in the same folder: pm_session.py, pm_search.py, pm_index.py, pm_core.py,
+pm_f0.py, pm_gpx.py, pm_plot.py, csd_pm_worker.py.
 """
 import os
 import sys
@@ -39,7 +39,7 @@ DEFAULT_DB = _default_db()
 
 
 def tree_patterns(G2frame):
-    """Histogrammes de poudre de l'arbre du projet ouvert (sans sauvegarde). -> {nom: (data, sous-éléments)}"""
+    """Powder histograms of the open project tree (no save needed). -> {name: (data, children)}"""
     tree = G2frame.GPXtree
     out = {}
     item, cookie = tree.GetFirstChild(G2frame.root)
@@ -58,15 +58,15 @@ def tree_patterns(G2frame):
 
 class PhaseMatchFrame(wx.Frame):
     def __init__(self, parent, pat, db, outdir, project=""):
-        wx.Frame.__init__(self, parent, title="Recherche de phases — " + pat["name"][:80], size=(1500, 880))
+        wx.Frame.__init__(self, parent, title="Phase search — " + pat["name"][:80], size=(1500, 880))
         import pm_session
         from matplotlib.figure import Figure
         from matplotlib.backends.backend_wxagg import FigureCanvasWxAgg, NavigationToolbar2WxAgg
         self.session = pm_session.Session(pat, db)
         self.outdir = outdir
         self.project = project
-        self._g2frame = parent          # pour retrouver le chemin du projet s'il est enregistré après coup
-        # résultats relus par le rapport d'affinement : <projet>_phases.json, tenu à jour à chaque phase retenue ou retirée
+        self._g2frame = parent          # to find the project path if it is saved later
+        # results file <project>_phases.json, updated each time a phase is accepted or removed
         self.results_path = (os.path.splitext(project)[0] + "_phases.json") if project else None
         self._wrote = False
         self.cands = []
@@ -78,29 +78,29 @@ class PhaseMatchFrame(wx.Frame):
         left = wx.Panel(split)
         right = wx.Panel(split)
 
-        # ---- colonne de gauche ----
+        # ---- left column ----
         v = wx.BoxSizer(wx.VERTICAL)
-        v.Add(wx.StaticText(left, label="Phases retenues"), 0, wx.ALL, 4)
+        v.Add(wx.StaticText(left, label="Accepted phases"), 0, wx.ALL, 4)
         self.acc_list = wx.ListCtrl(left, style=wx.LC_REPORT | wx.LC_SINGLE_SEL, size=(-1, 120))
-        for i, (lab, w) in enumerate((("n°", 30), ("Identifiant", 110), ("Nom", 200), ("Part %", 60), ("≈ % mass.", 75))):
+        for i, (lab, w) in enumerate((("no.", 30), ("Identifier", 110), ("Name", 200), ("Share %", 60), ("≈ wt %", 75))):
             self.acc_list.InsertColumn(i, lab, width=w)
         v.Add(self.acc_list, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 4)
         h = wx.BoxSizer(wx.HORIZONTAL)
-        self.btn_remove = wx.Button(left, label="Retirer la phase sélectionnée")
-        self.btn_export = wx.Button(left, label="Exporter les phases retenues…")
+        self.btn_remove = wx.Button(left, label="Remove the selected phase")
+        self.btn_export = wx.Button(left, label="Export the accepted phases…")
         h.Add(self.btn_remove, 0, wx.RIGHT, 6)
         h.Add(self.btn_export, 0)
         v.Add(h, 0, wx.ALL, 4)
 
-        self.cand_label = wx.StaticText(left, label="Candidats")
+        self.cand_label = wx.StaticText(left, label="Candidates")
         v.Add(self.cand_label, 0, wx.ALL, 4)
         self.cand_list = wx.ListCtrl(left, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
-        for i, (lab, w) in enumerate((("n°", 30), ("Identifiant", 100), ("Nom", 170), ("Validé %", 62), ("Couv. %", 58), ("Contraste", 64), ("T (K)", 48), ("Équiv.", 48))):
+        for i, (lab, w) in enumerate((("no.", 30), ("Identifier", 100), ("Name", 170), ("Valid. %", 62), ("Cover. %", 58), ("Contrast", 64), ("T (K)", 48), ("Equiv.", 48))):
             self.cand_list.InsertColumn(i, lab, width=w)
         v.Add(self.cand_list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 4)
         h = wx.BoxSizer(wx.HORIZONTAL)
-        self.btn_accept = wx.Button(left, label="Retenir cette phase")
-        self.btn_mercury = wx.Button(left, label="Voir dans Mercury")
+        self.btn_accept = wx.Button(left, label="Accept this phase")
+        self.btn_mercury = wx.Button(left, label="View in Mercury")
         h.Add(self.btn_accept, 0, wx.RIGHT, 6)
         h.Add(self.btn_mercury, 0)
         v.Add(h, 0, wx.ALL, 4)
@@ -110,22 +110,22 @@ class PhaseMatchFrame(wx.Frame):
         v.Add(self.info, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 4)
 
         h = wx.BoxSizer(wx.HORIZONTAL)
-        h.Add(wx.StaticText(left, label="Éléments exigés :"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        h.Add(wx.StaticText(left, label="Required elements:"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
         self.txt_elements = wx.TextCtrl(left, value="", size=(110, -1))
-        self.chk_strict = wx.CheckBox(left, label="aucun autre")
+        self.chk_strict = wx.CheckBox(left, label="no others")
         h.Add(self.txt_elements, 0, wx.RIGHT, 6)
         h.Add(self.chk_strict, 0, wx.ALIGN_CENTER_VERTICAL)
         v.Add(h, 0, wx.ALL, 4)
         h = wx.BoxSizer(wx.HORIZONTAL)
-        h.Add(wx.StaticText(left, label="Candidats par tour :"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        h.Add(wx.StaticText(left, label="Candidates per round:"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
         self.spin_n = wx.SpinCtrl(left, min=4, max=30, initial=10, size=(60, -1))
-        self.btn_search = wx.Button(left, label="Relancer la recherche")
+        self.btn_search = wx.Button(left, label="Search again")
         h.Add(self.spin_n, 0, wx.RIGHT, 8)
         h.Add(self.btn_search, 0)
         v.Add(h, 0, wx.ALL, 4)
         left.SetSizer(v)
 
-        # ---- tracé ----
+        # ---- plot ----
         self.fig = Figure(figsize=(9, 7), dpi=100)
         self.canvas = FigureCanvasWxAgg(right, -1, self.fig)
         self.toolbar = NavigationToolbar2WxAgg(self.canvas)
@@ -149,7 +149,7 @@ class PhaseMatchFrame(wx.Frame):
         self.redraw()
         self.start(self._load_and_propose, self.show_candidates)
 
-    # ---- travail en arrière-plan ----------------------------------------------------------
+    # ---- background work ------------------------------------------------------------------
     def status(self, msg):
         if self._alive:
             wx.CallAfter(self._set_status, msg)
@@ -181,8 +181,8 @@ class PhaseMatchFrame(wx.Frame):
         self.busy = False
         self.enable(True)
         if err:
-            self.SetStatusText("Erreur pendant le calcul.")
-            wx.MessageBox(err[-1500:], "Recherche de phases : erreur", wx.OK | wx.ICON_ERROR, self)
+            self.SetStatusText("Error during the calculation.")
+            wx.MessageBox(err[-1500:], "Phase search: error", wx.OK | wx.ICON_ERROR, self)
             return
         done(res)
 
@@ -193,13 +193,13 @@ class PhaseMatchFrame(wx.Frame):
     def _load_and_propose(self):
         if self.session.ix is None:
             n = self.session.load(self.status)
-            self.status("Index : %d références." % n)
+            self.status("Index: %d references." % n)
         return self.session.propose(self.status)
 
     def _propose(self):
         return self.session.propose(self.status)
 
-    # ---- affichage ------------------------------------------------------------------------
+    # ---- display --------------------------------------------------------------------------
     def current(self):
         i = self.cand_list.GetFirstSelected()
         return self.cands[i] if 0 <= i < len(self.cands) else None
@@ -234,56 +234,56 @@ class PhaseMatchFrame(wx.Frame):
             self.cand_list.SetItem(i, 5, "%.1f" % c["contrast"])
             self.cand_list.SetItem(i, 6, "%.0f" % c["temp_K"] if c["temp_K"] else "-")
             self.cand_list.SetItem(i, 7, str(len(c["equiv"])))
-        self.cand_label.SetLabel("Candidats — tour %d (sur ce qui reste à expliquer)" % self.session.round)
+        self.cand_label.SetLabel("Candidates — round %d (on what remains to be explained)" % self.session.round)
         self.show_accepted()
         if self.cands:
             self.cand_list.Select(0)
-            self.on_select(None)              # au cas où la sélection par programme ne déclenche pas l'événement
-            self.SetStatusText("Tour %d : %d phases candidates. Sélectionner pour superposer, « Retenir » pour passer à la suite." % (self.session.round, len(self.cands)))
+            self.on_select(None)              # in case a programmatic selection does not fire the event
+            self.SetStatusText("Round %d: %d candidate phases. Select one to overlay it, \"Accept\" to go on." % (self.session.round, len(self.cands)))
         else:
             self.info.SetValue("")
             self.redraw()
-            self.SetStatusText("Aucun candidat : plus assez de pics dans ce qui reste, ou filtre trop strict.")
+            self.SetStatusText("No candidate: not enough peaks left, or the filter is too strict.")
 
     def on_select(self, event):
         c = self.current()
         if c is None:
             return
-        txt = ["Validé    %5.1f %%  part de ce qui reste expliquée par la structure, maille ajustée" % (100 * c["s3"]),
-               "Couverture %4.0f %%  part des raies calculées du candidat présentes dans le diagramme" % (100 * c["cover"]),
-               "Contraste  %4.1f    rapport au meilleur des autres candidats (au-dessus de 2 : net)" % c["contrast"],
-               "Maille ajustée  %.4f %.4f %.4f  %.3f %.3f %.3f" % tuple(c["cell"]), "", c["info"]]
+        txt = ["Validated %5.1f %%  share of what remains explained by the structure, with a fitted cell" % (100 * c["s3"]),
+               "Coverage  %4.0f %%  share of the candidate's calculated lines present in the pattern" % (100 * c["cover"]),
+               "Contrast  %4.1f    ratio to the best of the other candidates (above 2: clear-cut)" % c["contrast"],
+               "Fitted cell  %.4f %.4f %.4f  %.3f %.3f %.3f" % tuple(c["cell"]), "", c["info"]]
         if c["equiv"]:
-            txt += ["", "Autres entrées de la même phase : " + ", ".join(c["equiv"][:12])]
+            txt += ["", "Other entries of the same phase: " + ", ".join(c["equiv"][:12])]
         self.info.SetValue("\n".join(txt))
         self.redraw(c, keep_zoom=True)
 
-    # ---- résultats pour le rapport ----------------------------------------------------------
+    # ---- results file ---------------------------------------------------------------------
     def save_results(self, quiet=True):
-        """Écrit l'état courant dans <projet>_phases.json. Si le projet n'avait pas de fichier à l'ouverture de la
-        fenêtre mais a été enregistré depuis, le chemin est repris maintenant."""
+        """Write the current state to <project>_phases.json. If the project had no file when the window was
+        opened but has been saved since, its path is picked up now."""
         if not self.results_path:
             proj = getattr(self._g2frame, "GSASprojectfile", "") or ""
             if proj:
                 self.project = proj
                 self.results_path = os.path.splitext(proj)[0] + "_phases.json"
         if not self.results_path:
-            self.SetStatusText("Projet non enregistré : résultats non disponibles pour le rapport d'affinement "
-                               "(File > Save project, puis retenir de nouveau la phase).")
+            self.SetStatusText("Project not saved: results not written to <project>_phases.json "
+                               "(File > Save project, then accept the phase again).")
             return False
         try:
             self.session.save_results(self.results_path, self.project)
             self._wrote = True
             if not quiet:
-                self.SetStatusText("Résultats enregistrés pour le rapport : " + self.results_path)
+                self.SetStatusText("Results saved: " + self.results_path)
             return True
         except Exception as ex:
-            self.SetStatusText("Résultats non enregistrés (%s)" % ex)
+            self.SetStatusText("Results not saved (%s)" % ex)
             return False
 
     def sync_results(self):
-        """Après « Retenir » ou « Retirer » : fichier mis à jour ; s'il ne reste aucune phase, le fichier écrit
-        pendant cette séance est retiré (la question « aucune phase trouvée » est posée à la fermeture)."""
+        """After "Accept" or "Remove": the file is updated; if no phase is left, the file written during this
+        session is removed (the "no phase found" question is asked when the window closes)."""
         if self.session.accepted:
             self.save_results(quiet=False)
         elif self._wrote and self.results_path and os.path.exists(self.results_path):
@@ -332,7 +332,7 @@ class PhaseMatchFrame(wx.Frame):
             if self.session.ix is None:
                 self.session.load(self.status)
             n = self.session.set_filter(None, els or None, strict)
-            self.status("%d références après filtrage." % n)
+            self.status("%d references after filtering." % n)
             return self.session.propose(self.status)
 
         self.cand_list.DeleteAllItems()
@@ -354,9 +354,9 @@ class PhaseMatchFrame(wx.Frame):
 
     def on_export(self, event):
         if not self.session.accepted:
-            wx.MessageBox("Aucune phase retenue.", "Export", wx.OK | wx.ICON_INFORMATION, self)
+            wx.MessageBox("No accepted phase.", "Export", wx.OK | wx.ICON_INFORMATION, self)
             return
-        dlg = wx.DirDialog(self, "Dossier où écrire les CIF des phases retenues", defaultPath=self.outdir if os.path.isdir(os.path.dirname(self.outdir)) else "")
+        dlg = wx.DirDialog(self, "Folder for the CIF files of the accepted phases", defaultPath=self.outdir if os.path.isdir(os.path.dirname(self.outdir)) else "")
         try:
             if dlg.ShowModal() != wx.ID_OK:
                 return
@@ -369,7 +369,7 @@ class PhaseMatchFrame(wx.Frame):
         except Exception as ex:
             wx.MessageBox(str(ex), "Export", wx.OK | wx.ICON_ERROR, self)
             return
-        wx.MessageBox("%d fichiers CIF (maille ajustée) et phases_retenues.csv écrits dans :\n%s\n\nPour l'affinement : Import > Phase > from CIF file." % (len(files), out),
+        wx.MessageBox("%d CIF files (fitted cell) and phases_retenues.csv written to:\n%s\n\nFor refinement: Import > Phase > from CIF file." % (len(files), out),
                       "Export", wx.OK | wx.ICON_INFORMATION, self)
 
     def on_close(self, event):
@@ -377,9 +377,9 @@ class PhaseMatchFrame(wx.Frame):
             s = self.session
             if self.results_path and s.searched and not s.accepted and not self.busy:
                 old = os.path.exists(self.results_path)
-                msg = ("Aucune phase n'a été retenue.\n\nEnregistrer « aucune phase concordante trouvée » pour le rapport d'affinement ?"
-                       + ("\n(le résultat d'une recherche précédente sera remplacé)" if old else ""))
-                if wx.MessageBox(msg, "Recherche de phases", wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION, self) == wx.YES:
+                msg = ("No phase was accepted.\n\nSave \"no matching phase found\" in the results file (<project>_phases.json)?"
+                       + ("\n(the result of a previous search will be replaced)" if old else ""))
+                if wx.MessageBox(msg, "Phase search", wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION, self) == wx.YES:
                     self.save_results()
         except Exception:
             traceback.print_exc()
@@ -388,11 +388,11 @@ class PhaseMatchFrame(wx.Frame):
 
 
 class ExportPhaseMatch(G2fil.ExportBaseclass):
-    """Ouvre la fenêtre de recherche de phases pour un histogramme de poudre du projet."""
+    """Opens the phase-search window for a powder histogram of the project."""
 
     def __init__(self, G2frame):
         super(self.__class__, self).__init__(G2frame=G2frame, formatName="Phase search (search-match)", extension=".csv",
-                                             longFormatName="Recherche de phases à l'aveugle dans l'index CSD (fenêtre interactive)")
+                                             longFormatName="Phase identification against the CSD / COD / CIF index (interactive window)")
         self.exporttype = ["project"]
 
     def Exporter(self, event=None):
@@ -403,17 +403,17 @@ class ExportPhaseMatch(G2fil.ExportBaseclass):
                 cmd = ('"%s" "%s" build --csd' % (sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "pm_index.py"))
                        if os.name == "nt" else
                        "cd ~/.GSASII/exports\n  caffeinate -i %s pm_index.py build --csd" % sys.executable)
-                wx.MessageBox("Index introuvable : %s\n\nLe construire une fois dans un terminal :\n  %s" % (DEFAULT_DB, cmd),
-                              "Recherche de phases", wx.OK | wx.ICON_WARNING, G2frame)
+                wx.MessageBox("Index not found: %s\n\nBuild it once in a terminal:\n  %s" % (DEFAULT_DB, cmd),
+                              "Phase search", wx.OK | wx.ICON_WARNING, G2frame)
                 return
             pats = tree_patterns(G2frame)
             names = [n for n in pats if not n.startswith("PWDR Autobkg")] or list(pats)
             if not names:
-                wx.MessageBox("Aucun histogramme de poudre dans le projet.", "Recherche de phases", wx.OK | wx.ICON_WARNING, G2frame)
+                wx.MessageBox("No powder histogram in the project.", "Phase search", wx.OK | wx.ICON_WARNING, G2frame)
                 return
             name = names[0]
             if len(names) > 1:
-                dlg = wx.SingleChoiceDialog(G2frame, "Histogramme à analyser", "Recherche de phases", names)
+                dlg = wx.SingleChoiceDialog(G2frame, "Histogram to analyse", "Phase search", names)
                 try:
                     if dlg.ShowModal() != wx.ID_OK:
                         return
@@ -427,9 +427,9 @@ class ExportPhaseMatch(G2fil.ExportBaseclass):
             frame = PhaseMatchFrame(G2frame, pat, DEFAULT_DB, outdir, proj)
             frame.Show()
             if not proj:
-                wx.MessageBox("Le projet n'est pas encore enregistré.\n\nVous pouvez chercher les phases, mais pour que le "
-                              "résultat soit repris par le rapport d'affinement (<projet>_phases.json), enregistrez le projet "
-                              "(File > Save project) avant de retenir les phases - ou retenez-les de nouveau après "
-                              "l'enregistrement.", "Recherche de phases", wx.OK | wx.ICON_INFORMATION, frame)
+                wx.MessageBox("The project is not saved yet.\n\nYou can search for phases, but for the result to be "
+                              "written to <project>_phases.json, save the project "
+                              "(File > Save project) before accepting phases - or accept them again after "
+                              "saving.", "Phase search", wx.OK | wx.ICON_INFORMATION, frame)
         except Exception:
-            wx.MessageBox(traceback.format_exc()[-1500:], "Recherche de phases : erreur", wx.OK | wx.ICON_ERROR, G2frame)
+            wx.MessageBox(traceback.format_exc()[-1500:], "Phase search: error", wx.OK | wx.ICON_ERROR, G2frame)

@@ -1,5 +1,5 @@
-"""Coefficients de facteurs de diffusion X des atomes neutres (4 gaussiennes + constante).
-Source : table XrayFF de GSAS-II (atmdata.py). Format : symbole -> [Z, a1..a4, b1..b4, c]."""
+"""X-ray scattering factor coefficients of neutral atoms (4 Gaussians + constant).
+Source: GSAS-II XrayFF table (atmdata.py). Format: symbol -> [Z, a1..a4, b1..b4, c]."""
 F0 = {
     'Va': [0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
     'Q': [0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],

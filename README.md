@@ -7,16 +7,16 @@ A plugin for **GSAS-II** that helps identify the **crystalline phases present in
 ## What it does
 
 - Adds the menu entry **Export → Entire project as → (user) Phase search (search-match)** to GSAS-II.
-- Opens an interactive window. **The interface is in French.** It shows:
+- Opens an interactive window. It shows:
   - the measured pattern after background subtraction;
   - the phases you have kept;
   - the selected candidate;
   - the line positions;
   - what remains to be explained.
 - **How a search works.** First, a coarse screening of the whole index checks whether the strong lines of each reference are present in the pattern, allowing an isotropic expansion of the cell. Then a fine screening fits the cell to the observed peaks. Finally, the best candidates are validated with the full structure: cell, scale and peak width are fitted to the profile.
-- When you keep a phase (**Retenir cette phase**), all kept phases are fitted together with non-negative scale factors, and the search starts again on the residual.
-- Optional filter by **required elements**, for example `C H N O`, with a strict mode (**aucun autre**).
-- **Voir dans Mercury** opens a candidate in Mercury (macOS).
+- When you keep a phase (**Accept this phase**), all kept phases are fitted together with non-negative scale factors, and the search starts again on the residual.
+- Optional filter by **required elements**, for example `C H N O`, with a strict mode (**no others**).
+- **View in Mercury** opens a candidate in Mercury (macOS and Windows).
 - The kept phases are exported, with a summary saved as `<project>_phases.json`.
 
 ## Requirements
@@ -94,9 +94,9 @@ What to expect (COD, about 520,000 files):
 ```
 "C:\ProgramData\gsas2main\python.exe" C:\Users\<name>\.GSASII\exports\pm_index.py build --cod --workers 1 --limit 300 --db C:\Users\<name>\test_cod.sqlite
 ```
-It should end with "0 en erreur" (0 errors). Then delete `test_cod.sqlite`.
+It should end with "0 with errors". Then delete `test_cod.sqlite`.
 
-**If the build is unusually slow**, or a line "ATTENTION : … processus de calcul ont planté" (worker processes crashed) appears, run the test above: it shows exactly where any crash happens. On Windows, a `0xc06d007f` error in numpy came from the numerical DLLs of the GSAS-II Python, which are not found when `python.exe` is run directly. `pm_index.py` now fixes this itself: make sure you have the latest version.
+**If the build is unusually slow**, or a line "WARNING: … worker processes crashed and were restarted" appears, run the test above: it shows exactly where any crash happens. On Windows, a `0xc06d007f` error in numpy came from the numerical DLLs of the GSAS-II Python, which are not found when `python.exe` is run directly. `pm_index.py` now fixes this itself: make sure you have the latest version.
 
 #### Sharing the index with all users of a computer
 
@@ -114,8 +114,8 @@ The plugin files still need to be copied into each user's `.GSASII\exports` fold
 
 1. Open a GSAS-II project containing a powder pattern.
 2. Open **Export → Entire project as → (user) Phase search (search-match)**.
-3. Look at the candidates and their overlays. Click **Retenir cette phase** (keep this phase) for a phase that matches. The search then continues on the remaining signal.
-4. Repeat until everything is explained, then click **Exporter les phases retenues…** (export kept phases).
+3. Look at the candidates and their overlays. Click **Accept this phase** for a phase that matches. The search then continues on the remaining signal.
+4. Repeat until everything is explained, then click **Export the accepted phases…**.
 
 **From the command line (without the window):**
 
