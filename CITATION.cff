@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "Phase search (search-match) for GSAS-II"
+abstract: "GSAS-II plugin for interactive phase identification (search-match) in powder diffraction patterns, including mixtures: the pattern is compared with a local line index built from the CSD, the COD and/or the user's CIF files, candidates are validated against the full structure, and the search continues on the residual."
+authors:
+  - family-names: Rousselin
+    given-names: Yoann
+    orcid: "https://orcid.org/0000-0002-6702-1303"
+    affiliation: "Institut de Chimie Moléculaire de l'Université de Bourgogne (ICMUB, UMR 6302 CNRS), Université Bourgogne Europe, Dijon, France"
+version: "1.0.0"
+date-released: "2026-12-17"
+license: MIT
+repository-code: "https://github.com/yrousselin/gsasii-phasematch"
+keywords:
+  - "crystallography"
+  - "powder diffraction"
+  - "phase identification"
+  - "search-match"
+  - "COD"
+  - "CSD"
+  - "GSAS-II"
+  - "Python"
