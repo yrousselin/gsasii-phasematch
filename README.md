@@ -1,5 +1,7 @@
 # Phase search (search-match) for GSAS-II
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25333673.svg)](https://doi.org/10.5281/zenodo.25333673)
+
 *[Version française : LISEZMOI.md](LISEZMOI.md)*
 
 A plugin for **GSAS-II** that helps identify the **crystalline phases present in a powder diffraction pattern**, including mixtures. It compares your pattern with a local index of reference structures built from the CSD, the COD and/or your own CIF files, and shows the best candidates as overlays on the pattern. **You** decide which phase to keep. The next search then looks at what remains to be explained.
@@ -130,6 +132,15 @@ PY EXP/pm_search.py --help
 - The result is a **proposal**. The final decision, and the confirmation by Rietveld refinement, are up to the user.
 - The quality of the search depends on what is in the index.
 - Developed and used on macOS. Windows should work, but has not been fully tested yet. Feedback is welcome.
+
+
+## How to cite
+
+If you use this tool in your work, please cite it:
+
+> Rousselin, Y. (2026). *Phase search (search-match) for GSAS-II* (version 1.0.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25333673
+
+This DOI always points to the latest version; each release also has its own DOI on Zenodo. The **Cite this repository** button on GitHub gives the same reference in APA and BibTeX formats.
 
 ## Credits and references
 

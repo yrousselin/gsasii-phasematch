@@ -1,5 +1,7 @@
 # Recherche de phases (search-match) pour GSAS-II
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25333673.svg)](https://doi.org/10.5281/zenodo.25333673)
+
 *[English version: README.md](README.md)*
 
 Extension pour **GSAS-II** qui aide à identifier les **phases cristallines présentes dans un diagramme de diffraction sur poudre**, y compris dans un mélange. Elle compare votre diagramme à un index local de structures de référence, construit à partir de la CSD, de la COD et/ou de vos propres CIF. Les meilleurs candidats s'affichent superposés au diagramme. **C'est vous** qui décidez quelle phase retenir ; la recherche suivante porte alors sur ce qui reste à expliquer.
@@ -130,6 +132,15 @@ PY EXP/pm_search.py --help
 - Le résultat est une **proposition**. La décision finale, et la confirmation par un affinement Rietveld, reviennent à l'utilisateur.
 - La qualité de la recherche dépend de ce que contient l'index.
 - Développé et utilisé sur macOS. Windows devrait fonctionner, mais n'a pas encore été testé complètement. Vos retours sont les bienvenus.
+
+
+## Comment citer
+
+Si vous utilisez cet outil dans vos travaux, merci de le citer :
+
+> Rousselin, Y. (2026). *Phase search (search-match) for GSAS-II* (version 1.0.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25333673
+
+Ce DOI renvoie toujours vers la dernière version ; chaque version a aussi son propre DOI sur Zenodo. Le bouton **Cite this repository** de GitHub donne la même référence aux formats APA et BibTeX.
 
 ## Crédits et références
 
